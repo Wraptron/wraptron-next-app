@@ -31,6 +31,29 @@
   background: var(--card);
 }
 
+@media (max-width: 767px) {
+  .task-gantt-chart {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
+  }
+
+  .task-gantt-theme [class*="_3eULf"] {
+    width: max-content;
+  }
+
+  .task-gantt-theme [class*="_CZjuD"],
+  .task-gantt-theme [class*="_2B2zv"] {
+    overflow: visible !important;
+  }
+
+  .task-gantt-theme [class*="_2k9Ys"],
+  .task-gantt-theme [class*="_1eT-t"] {
+    display: none !important;
+  }
+}
+
 .task-gantt-theme [class*="_3eULf"] {
   background: var(--card) !important;
   color: var(--foreground) !important;

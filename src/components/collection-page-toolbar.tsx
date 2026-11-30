@@ -147,7 +147,7 @@ export function CollectionPageToolbar({
     >
       {children}
       {showViewSwitcher && (
-        <ButtonGroup orientation="horizontal" className="hidden sm:flex">
+        <ButtonGroup orientation="horizontal" className="flex">
           <Button
             variant={viewMode === "list" ? "default" : "outline"}
             size="sm"
