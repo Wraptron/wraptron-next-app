@@ -76,7 +76,10 @@ function CollectionNewButton({ action }: { action: CollectionNewAction }) {
     <Button
       variant="outline"
       size="sm"
-      className={cn(hasMenu && "rounded-r-none px-2.5 md:px-3")}
+      className={cn(
+        "pointer-coarse:min-w-11",
+        hasMenu && "rounded-r-none px-2.5 md:px-3",
+      )}
       asChild
     >
       <Link href={action.href} aria-label={ariaLabel}>
@@ -89,7 +92,10 @@ function CollectionNewButton({ action }: { action: CollectionNewAction }) {
       variant="outline"
       size="sm"
       onClick={action.onClick}
-      className={cn(hasMenu && "rounded-r-none px-2.5 md:px-3")}
+      className={cn(
+        "pointer-coarse:min-w-11",
+        hasMenu && "rounded-r-none px-2.5 md:px-3",
+      )}
       aria-label={ariaLabel}
     >
       <Plus className="h-4 w-4 md:mr-1" />
@@ -109,7 +115,7 @@ function CollectionNewButton({ action }: { action: CollectionNewAction }) {
           <Button
             variant="outline"
             size="sm"
-            className="rounded-l-none border-l-0 p-1"
+            className="rounded-l-none border-l-0 p-1 pointer-coarse:min-w-11"
             aria-label={`More ${label.toLowerCase()} actions`}
           >
             <ChevronDown className="h-4 w-4" />
@@ -151,6 +157,7 @@ export function CollectionPageToolbar({
           <Button
             variant={viewMode === "list" ? "default" : "outline"}
             size="sm"
+            className="pointer-coarse:min-w-11"
             onClick={() => onViewModeChange("list")}
             aria-label="List view"
           >
@@ -159,6 +166,7 @@ export function CollectionPageToolbar({
           <Button
             variant={viewMode === "card" ? "default" : "outline"}
             size="sm"
+            className="pointer-coarse:min-w-11"
             onClick={() => onViewModeChange("card")}
             aria-label="Card view"
           >
@@ -167,6 +175,7 @@ export function CollectionPageToolbar({
           <Button
             variant={viewMode === "kanban" ? "default" : "outline"}
             size="sm"
+            className="pointer-coarse:min-w-11"
             onClick={() => onViewModeChange("kanban")}
             aria-label="Kanban view"
           >
