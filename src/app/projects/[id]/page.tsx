@@ -91,6 +91,8 @@ import {
   listInlineSelectClassName,
   TASK_PRIORITY_OPTIONS,
 } from "@/components/task-list-add-row";
+import { TaskAssigneeAvatarSelect } from "@/components/task-assignee-avatar-select";
+import { ColumnResizeHandle } from "@/components/column-resize-handle";
 import { GitHubCommitsView } from "@/components/github-commits-view";
 import { ProjectTaskCompletion } from "@/components/project-task-completion";
 import { RequirementsTab } from "@/components/requirements/requirements-tab";
@@ -99,6 +101,12 @@ import {
   TASK_TABLE_COLUMN_LABELS,
   formatTaskTableDate,
 } from "@/lib/task-table-columns";
+import {
+  PROJECT_TASKS_COL_WIDTHS_KEY,
+  PROJECT_TASKS_DEFAULT_COL_WIDTHS,
+  SELECTION_COLUMN_ID,
+  useResizableTableColumns,
+} from "@/lib/resizable-table-columns";
 import { usePageTitle } from "@/contexts/page-title-context";
 import {
   ArrowLeft,
@@ -1471,21 +1479,72 @@ function TaskListView({
     {},
   );
 
+  // Visible list columns: key · title · status · priority · assignee · due.
+  // Approver omitted from the default set (easy to restore).
   const [columns, setColumns] = useState<
-    { id: string; label: string; width?: string; align?: "left" | "right" }[]
+    {
+      id: string;
+      label: string;
+      width?: string;
+      headerClassName?: string;
+      cellClassName?: string;
+      align?: "left" | "right";
+    }[]
   >([
-    { id: "key", label: TASK_TABLE_COLUMN_LABELS.key, width: "w-[110px]" },
-    { id: "title", label: TASK_TABLE_COLUMN_LABELS.title },
-    { id: "status", label: TASK_TABLE_COLUMN_LABELS.status, width: "w-[140px]" },
-    { id: "assignee", label: TASK_TABLE_COLUMN_LABELS.assignee, width: "w-[160px]" },
-    { id: "approver", label: TASK_TABLE_COLUMN_LABELS.approver, width: "w-[160px]" },
-    { id: "end_date", label: TASK_TABLE_COLUMN_LABELS.deadline, width: "w-[140px]" },
-    { id: "priority", label: TASK_TABLE_COLUMN_LABELS.priority, width: "w-[120px]" },
+    {
+      id: "key",
+      label: TASK_TABLE_COLUMN_LABELS.key,
+      width: "w-[84px] sm:w-[100px]",
+      cellClassName: "whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "title",
+      label: TASK_TABLE_COLUMN_LABELS.title,
+      cellClassName: "max-w-0 w-full",
+    },
+    {
+      id: "status",
+      label: TASK_TABLE_COLUMN_LABELS.status,
+      width: "w-[104px] sm:w-[140px]",
+      cellClassName: "whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "priority",
+      label: TASK_TABLE_COLUMN_LABELS.priority,
+      width: "w-[100px]",
+      headerClassName: "hidden sm:table-cell",
+      cellClassName: "hidden sm:table-cell whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "assignee",
+      label: TASK_TABLE_COLUMN_LABELS.assignee,
+      width: "w-[44px] sm:w-[56px]",
+      cellClassName: "whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "end_date",
+      label: TASK_TABLE_COLUMN_LABELS.deadline,
+      width: "w-[130px]",
+      headerClassName: "hidden sm:table-cell",
+      cellClassName: "hidden sm:table-cell whitespace-nowrap overflow-hidden",
+    },
   ]);
 
   const [selectedTasks, setSelectedTasks] = useState<Set<number>>(new Set());
   const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  const {
+    widths: columnWidths,
+    setColumnWidth,
+    resetColumnWidth,
+    tableWidthStyle,
+  } = useResizableTableColumns({
+    storageKey: PROJECT_TASKS_COL_WIDTHS_KEY,
+    defaults: PROJECT_TASKS_DEFAULT_COL_WIDTHS,
+    enabled: true,
+    titleColumnId: "title",
+  });
 
   // Drag and Drop State
   const [draggedColumn, setDraggedColumn] = useState<string | null>(null);
@@ -1949,32 +2008,33 @@ function TaskListView({
     switch (columnId) {
       case "key":
         return (
-          <span className="font-mono text-xs text-muted-foreground">
+          <span className="block truncate font-mono text-xs text-muted-foreground">
             {getTaskKey(task)}
           </span>
         );
       case "title":
         return (
-          <div className="font-medium">
+          <span
+            className="block truncate font-medium"
+            title={task.title}
+          >
             {task.title}
-            {task.description && (
-              <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
-                {task.description}
-              </div>
-            )}
-          </div>
+          </span>
         );
       case "status": {
         const statusOptions = getStatusOptionsForTask(task);
         return (
-          <div onClick={(e) => e.stopPropagation()}>
+          <div onClick={(e) => e.stopPropagation()} className="shrink-0">
             <select
               value={task.status}
               onChange={(event) =>
                 void handleInlineStatusChange(task, event.target.value)
               }
               disabled={!!updatingTaskIds[task.id] || task.id < 0}
-              className={cn(listInlineSelectClassName, "w-[130px] capitalize")}
+              className={cn(
+                listInlineSelectClassName,
+                "w-[96px] sm:w-[120px] max-w-full capitalize text-xs",
+              )}
               aria-label={`Status for ${task.title}`}
             >
               {statusOptions.map((option) => (
@@ -1990,72 +2050,50 @@ function TaskListView({
           </div>
         );
       }
-      case "assignee":
+      case "assignee": {
+        const options = employees.map((employee) => ({
+          id: employee.id,
+          label: formatEmployeeName(employee),
+        }));
+        if (
+          task.assigned_employee_id != null &&
+          !options.some((option) => option.id === task.assigned_employee_id)
+        ) {
+          options.unshift({
+            id: task.assigned_employee_id,
+            label: `Employee #${task.assigned_employee_id}`,
+          });
+        }
         return (
-          <div onClick={(e) => e.stopPropagation()}>
-            <select
-              value={
-                task.assigned_employee_id != null
-                  ? String(task.assigned_employee_id)
-                  : "unassigned"
-              }
-              onChange={(event) =>
-                void handleInlineAssigneeChange(task, event.target.value)
-              }
-              disabled={!!updatingTaskIds[task.id] || task.id < 0}
-              className={cn(listInlineSelectClassName, "w-[150px]")}
-              aria-label={`Assignee for ${task.title}`}
-            >
-              <option value="unassigned">Unassigned</option>
-              {employees.map((employee) => (
-                <option key={employee.id} value={String(employee.id)}>
-                  {formatEmployeeName(employee)}
-                </option>
-              ))}
-            </select>
-          </div>
+          <TaskAssigneeAvatarSelect
+            value={
+              task.assigned_employee_id != null
+                ? String(task.assigned_employee_id)
+                : "unassigned"
+            }
+            options={options}
+            onChange={(value) => void handleInlineAssigneeChange(task, value)}
+            disabled={!!updatingTaskIds[task.id] || task.id < 0}
+            ariaLabel={`Assignee for ${task.title}`}
+          />
         );
-      case "approver":
-        return (
-          <div onClick={(e) => e.stopPropagation()}>
-            <select
-              value={
-                task.approver_employee_id != null
-                  ? String(task.approver_employee_id)
-                  : "unassigned"
-              }
-              onChange={(event) =>
-                void handleInlineApproverChange(task, event.target.value)
-              }
-              disabled={!!updatingTaskIds[task.id] || task.id < 0}
-              className={cn(listInlineSelectClassName, "w-[150px]")}
-              aria-label={`Approver for ${task.title}`}
-            >
-              <option value="unassigned">Unassigned</option>
-              {employees.map((employee) => (
-                <option key={employee.id} value={String(employee.id)}>
-                  {formatEmployeeName(employee)}
-                </option>
-              ))}
-            </select>
-          </div>
-        );
+      }
       case "end_date":
         return (
-          <span className="text-sm text-muted-foreground">
+          <span className="block truncate text-sm text-muted-foreground">
             {formatTaskTableDate(task.end_date)}
           </span>
         );
       case "priority":
         return (
-          <div onClick={(e) => e.stopPropagation()}>
+          <div onClick={(e) => e.stopPropagation()} className="shrink-0">
             <select
               value={task.priority ?? "medium"}
               onChange={(event) =>
                 void handleInlinePriorityChange(task, event.target.value)
               }
               disabled={!!updatingTaskIds[task.id] || task.id < 0}
-              className={cn(listInlineSelectClassName, "w-[90px]")}
+              className={cn(listInlineSelectClassName, "w-[90px] text-xs")}
               aria-label={`Priority for ${task.title}`}
             >
               {TASK_PRIORITY_OPTIONS.map((priority) => (
@@ -2097,13 +2135,19 @@ function TaskListView({
         hasData={() => hasInlineTaskDraft(inlineTitle)}
         onDismiss={resetInlineAdd}
         onCommit={handleInlineAddCommit}
-        className={inlineAddRowClassName}
+        className={cn(inlineAddRowClassName, "h-11")}
       >
-        <TableCell className="w-[40px]" />
+        <TableCell className="w-[40px] sm:w-[50px] py-0" />
         {columns.map((column) => (
           <TableCell
             key={`add-${column.id}`}
-            className={column.align === "right" ? "text-right" : undefined}
+            className={cn(
+              "py-0",
+              column.width,
+              column.headerClassName,
+              column.cellClassName,
+              column.align === "right" && "text-right",
+            )}
           >
             {column.id === "title" ? (
               <TaskListInlineTitleInput
@@ -2123,32 +2167,14 @@ function TaskListView({
                 onValueChange={setInlineAssignee}
               >
                 <SelectTrigger
-                  className={cn(inlineTaskFieldClassName, "w-[150px]")}
+                  className={cn(
+                    inlineTaskFieldClassName,
+                    "h-7 w-7 justify-center p-0",
+                  )}
                   onClick={(event) => event.stopPropagation()}
                   aria-label="New task assignee"
                 >
-                  <SelectValue placeholder="Unassigned" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unassigned">Unassigned</SelectItem>
-                  {employees.map((employee) => (
-                    <SelectItem key={employee.id} value={String(employee.id)}>
-                      {formatEmployeeName(employee)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : column.id === "approver" ? (
-              <Select
-                value={inlineApprover}
-                onValueChange={setInlineApprover}
-              >
-                <SelectTrigger
-                  className={cn(inlineTaskFieldClassName, "w-[150px]")}
-                  onClick={(event) => event.stopPropagation()}
-                  aria-label="New task approver"
-                >
-                  <SelectValue placeholder="Unassigned" />
+                  <SelectValue placeholder="—" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="unassigned">Unassigned</SelectItem>
@@ -2164,7 +2190,7 @@ function TaskListView({
                 type="date"
                 value={inlineDeadline}
                 onChange={(event) => setInlineDeadline(event.target.value)}
-                className={cn(inlineTaskFieldClassName, "w-[130px]")}
+                className={cn(inlineTaskFieldClassName, "w-[120px]")}
                 onClick={(event) => event.stopPropagation()}
                 aria-label="New task deadline"
               />
@@ -2172,7 +2198,10 @@ function TaskListView({
               <select
                 value={inlinePriority}
                 onChange={(event) => setInlinePriority(event.target.value)}
-                className={cn(listInlineSelectClassName, "w-[90px] capitalize")}
+                className={cn(
+                  listInlineSelectClassName,
+                  "w-[90px] capitalize text-xs",
+                )}
                 onClick={(event) => event.stopPropagation()}
                 aria-label="New task priority"
               >
@@ -2241,10 +2270,34 @@ function TaskListView({
           </Button>
         </CardHeader>
         <CardContent className="p-0">
-          <Table>
+          <Table
+            className="table-fixed"
+            style={tableWidthStyle ? { width: tableWidthStyle } : undefined}
+          >
+            <colgroup>
+              <col
+                style={{
+                  width:
+                    columnWidths[SELECTION_COLUMN_ID] != null
+                      ? `${columnWidths[SELECTION_COLUMN_ID]}px`
+                      : undefined,
+                }}
+              />
+              {columns.map((column) => {
+                const width = columnWidths[column.id];
+                return (
+                  <col
+                    key={column.id}
+                    style={{
+                      width: typeof width === "number" ? `${width}px` : undefined,
+                    }}
+                  />
+                );
+              })}
+            </colgroup>
             <TableHeader>
-              <TableRow>
-                <TableHead className="w-[40px]">
+              <TableRow className="h-11">
+                <TableHead className="relative w-[40px] sm:w-[50px] py-0">
                   <Checkbox
                     checked={headerChecked}
                     onCheckedChange={toggleSelectAll}
@@ -2252,45 +2305,73 @@ function TaskListView({
                     disabled={processedTasks.length === 0}
                     aria-label="Select all tasks"
                   />
+                  <ColumnResizeHandle
+                    columnId={SELECTION_COLUMN_ID}
+                    widths={columnWidths}
+                    onResize={setColumnWidth}
+                    onReset={resetColumnWidth}
+                  />
                 </TableHead>
                 {columns.map((column) => (
                   <TableHead
                     key={column.id}
-                    className={`
-                    ${column.width || ""} 
-                    cursor-pointer hover:bg-muted/50 transition-colors select-none group
-                  `}
+                    className={cn(
+                      column.width,
+                      column.headerClassName,
+                      "relative cursor-pointer select-none py-0 whitespace-nowrap transition-colors hover:bg-muted/50 group",
+                    )}
                     draggable
-                    onDragStart={(e) => handleDragStart(e, column.id)}
+                    onDragStart={(e) => {
+                      if (
+                        (e.target as HTMLElement).closest(
+                          '[role="separator"]',
+                        )
+                      ) {
+                        e.preventDefault();
+                        return;
+                      }
+                      handleDragStart(e, column.id);
+                    }}
                     onDragOver={handleDragOver}
                     onDrop={(e) => handleDrop(e, column.id)}
                     onClick={() => handleSort(column.id)}
                   >
-                    <div className="flex items-center gap-1">
+                    <div className="flex min-w-0 items-center gap-1">
                       <GripVertical
-                        className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing"
+                        className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground opacity-0 group-hover:opacity-100 active:cursor-grabbing"
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
                       />
-                      {column.label}
+                      <span className={cn(column.id === "title" && "truncate")}>
+                        {column.label}
+                      </span>
                       {sortConfig?.key === column.id ? (
                         sortConfig.direction === "asc" ? (
-                          <ArrowUp className="h-3 w-3" />
+                          <ArrowUp className="h-3 w-3 shrink-0" />
                         ) : (
-                          <ArrowDown className="h-3 w-3" />
+                          <ArrowDown className="h-3 w-3 shrink-0" />
                         )
                       ) : (
-                        <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-30" />
+                        <ArrowUpDown className="h-3 w-3 shrink-0 opacity-0 group-hover:opacity-30" />
                       )}
                     </div>
+                    <ColumnResizeHandle
+                      columnId={column.id}
+                      widths={columnWidths}
+                      onResize={setColumnWidth}
+                      onReset={resetColumnWidth}
+                    />
                   </TableHead>
                 ))}
               </TableRow>
               {showFilters && (
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableHead className="w-[40px]"></TableHead>
+                  <TableHead className="w-[40px] sm:w-[50px] p-2"></TableHead>
                   {columns.map((column) => (
-                    <TableHead key={`${column.id}-filter`} className="p-2">
+                    <TableHead
+                      key={`${column.id}-filter`}
+                      className={cn("p-2", column.width, column.headerClassName)}
+                    >
                       <Input
                         placeholder={`Filter...`}
                         value={filters[column.id] || ""}
@@ -2317,41 +2398,49 @@ function TaskListView({
                   </TableCell>
                 </TableRow>
               ) : (
-      processedTasks.map((task) => (
-        <TableRow
-          key={task.id}
-          className={cn(
-            "hover:bg-muted/50",
-            selectedTasks.has(task.id) && "bg-accent",
-          )}
-        >
-          <TableCell onClick={(e) => e.stopPropagation()}>
-            <Checkbox
-              checked={selectedTasks.has(task.id)}
-              onCheckedChange={() => toggleSelect(task.id)}
-              onClick={(e) => e.stopPropagation()}
-              aria-label={`Select ${task.title}`}
-            />
-          </TableCell>
-          {columns.map((column) => (
-            <TableCell
-              key={column.id}
-              className="cursor-pointer"
-              onClick={() =>
-                router.push(`/projects/${projectId}/tasks/${task.id}`)
-              }
-            >
-              {renderCellContent(task, column.id)}
-            </TableCell>
-          ))}
-        </TableRow>
-      ))
-    )
-  }
-          </TableBody >
-        </Table >
-      </CardContent >
-    </Card >
+                processedTasks.map((task) => (
+                  <TableRow
+                    key={task.id}
+                    className={cn(
+                      "h-11 hover:bg-muted/50",
+                      selectedTasks.has(task.id) && "bg-accent",
+                    )}
+                  >
+                    <TableCell
+                      className="w-[40px] sm:w-[50px] py-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Checkbox
+                        checked={selectedTasks.has(task.id)}
+                        onCheckedChange={() => toggleSelect(task.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`Select ${task.title}`}
+                      />
+                    </TableCell>
+                    {columns.map((column) => (
+                      <TableCell
+                        key={column.id}
+                        className={cn(
+                          "cursor-pointer py-0",
+                          column.width,
+                          column.cellClassName,
+                        )}
+                        onClick={() =>
+                          router.push(
+                            `/projects/${projectId}/tasks/${task.id}`,
+                          )
+                        }
+                      >
+                        {renderCellContent(task, column.id)}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
     <Dialog
       open={bulkDeleteDialogOpen}
