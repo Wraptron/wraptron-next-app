@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { projectsApi } from "@/lib/api";
+import { mutateResource } from "@/lib/swr";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -302,6 +303,7 @@ export default function NewProjectPage() {
 
       // Create project using REST API
       await projectsApi.create(projectData);
+      await mutateResource("/api/projects");
 
       // Redirect to projects page on success
       router.push("/projects");

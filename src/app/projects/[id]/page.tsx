@@ -42,6 +42,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+import { formatProjectDate } from "@/lib/format-date";
 import {
   projectsApi,
   integrationsApi,
@@ -80,6 +81,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { GitHubIntegration } from "@/components/github-integration";
 import { ProjectFormSheet } from "@/components/project-form-sheet";
+import { mutateResource } from "@/lib/swr";
 import {
   TaskListInlineTitleInput,
   TaskListInlineAddRow,
@@ -153,7 +155,8 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
   onOpenChange,
   project,
 }) => {
-  const formatDate = (dateString?: string) => {
+  /** Locale long-form formatter kept for target_date in the charter. */
+  const formatTargetDate = (dateString?: string) => {
     if (!dateString) return "Not set";
     return new Date(dateString).toLocaleDateString("en-US", {
       year: "numeric",
@@ -236,7 +239,7 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               </div>
               <div>
                 <span className="font-semibold">Created:</span>{" "}
-                {formatDate(project.created_at)}
+                {formatProjectDate(project.created_at)}
               </div>
             </div>
           </div>
@@ -252,9 +255,9 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               {project.other_service_description
                 ? ` and ${project.other_service_description}`
                 : ""}
-              . The project is scheduled to start on{" "}
-              {formatDate(project.start_date)} with a target completion date of{" "}
-              {formatDate(project.target_date)}.
+              . The project was created on{" "}
+              {formatProjectDate(project.created_at)} with a target completion
+              date of {formatTargetDate(project.target_date)}.
             </p>
           </div>
 
@@ -409,13 +412,10 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               4. Milestones & Releases
             </h2>
             <div className="text-sm text-muted-foreground">
-              <div className="flex items-center justify-between py-2 border-b border-border max-w-md">
-                <span className="font-medium">Project Start</span>
-                <span>{formatDate(project.start_date)}</span>
-              </div>
+              {/* Milestones start-date row removed to avoid a second Created label. */}
               <div className="flex items-center justify-between py-2 border-b border-border max-w-md">
                 <span className="font-medium">Target Completion</span>
-                <span>{formatDate(project.target_date)}</span>
+                <span>{formatTargetDate(project.target_date)}</span>
               </div>
               {/* Future: If we add a releases array to the Project type, iterate here */}
             </div>
@@ -509,6 +509,7 @@ export default function ProjectPage() {
     try {
       const data = await projectsApi.getById(projectId);
       setProject(data);
+      void mutateResource("/api/projects");
     } catch (err) {
       console.error("Error refreshing project:", err);
     }
@@ -565,7 +566,8 @@ export default function ProjectPage() {
     );
   }
 
-  const formatDate = (dateString?: string) => {
+  /** Locale long-form formatter kept for target_date on the overview card. */
+  const formatTargetDate = (dateString?: string) => {
     if (!dateString) return "Not set";
     return new Date(dateString).toLocaleDateString("en-US", {
       year: "numeric",
@@ -598,7 +600,7 @@ export default function ProjectPage() {
                 {project.status}
               </Badge>
               <span className="text-sm text-muted-foreground truncate">
-                Created {formatDate(project.created_at)}
+                Created {formatProjectDate(project.created_at)}
               </span>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
@@ -700,15 +702,19 @@ export default function ProjectPage() {
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">
-                      Start Date
+                      Created
                     </p>
-                    <p className="text-sm">{formatDate(project.start_date)}</p>
+                    <p className="text-sm">
+                      {formatProjectDate(project.created_at)}
+                    </p>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">
                       Target Date
                     </p>
-                    <p className="text-sm">{formatDate(project.target_date)}</p>
+                    <p className="text-sm">
+                      {formatTargetDate(project.target_date)}
+                    </p>
                   </div>
                 </div>
                 <div className="pt-4 border-t">
