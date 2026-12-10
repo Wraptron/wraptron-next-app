@@ -58,10 +58,10 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { PageShell } from "@/components/page-shell";
+import { formatProjectDate } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 
 import {
-  RefreshCw,
   Plus,
   Menu,
   LayoutGrid,
@@ -70,7 +70,8 @@ import {
   Trash2,
 } from "lucide-react";
 
-const formatDate = (dateString?: string) => {
+/** Locale-based formatter kept for target_date (and similar date-only fields). */
+const formatTargetDate = (dateString?: string) => {
   if (!dateString) return "Not set";
   try {
     return new Date(dateString).toLocaleDateString();
@@ -142,11 +143,11 @@ const ProjectCard = ({ project }: { project: Project }) => (
           </div>
           <div className="flex justify-between">
             <span>Created:</span>
-            <span>{formatDate(project.created_at)}</span>
+            <span>{formatProjectDate(project.created_at)}</span>
           </div>
           <div className="flex justify-between">
             <span>Target:</span>
-            <span>{formatDate(project.target_date)}</span>
+            <span>{formatTargetDate(project.target_date)}</span>
           </div>
         </div>
         </div>
@@ -228,7 +229,7 @@ const ProjectKanbanCard = ({
           completedTaskCount={project.completed_task_count}
           variant="compact"
         />
-        <div>Target: {formatDate(project.target_date)}</div>
+        <div>Target: {formatTargetDate(project.target_date)}</div>
       </div>
     </CardContent>
   </Card>
@@ -493,7 +494,8 @@ const Projects = () => {
       );
       setSelectedProjects([]);
       setDeleteDialogOpen(false);
-      void mutateResource("/api/projects");
+      setProjectsOverride(null);
+      await mutateResource("/api/projects");
     } catch (err) {
       console.error("Failed to delete projects:", err);
       // Re-fetch to ensure UI sync
@@ -788,8 +790,8 @@ const Projects = () => {
                       {project.tasks?.length ?? project.task_count ?? 0}
                     </TableCell>
                     <TableCell>{formatProjectManager(project)}</TableCell>
-                    <TableCell>{formatDate(project.created_at)}</TableCell>
-                    <TableCell>{formatDate(project.target_date)}</TableCell>
+                    <TableCell>{formatProjectDate(project.created_at)}</TableCell>
+                    <TableCell>{formatTargetDate(project.target_date)}</TableCell>
                   </TableRow>
                 ))
               )}
@@ -899,9 +901,6 @@ const Projects = () => {
                 <Columns3 className="h-4 w-4" />
               </Button>
             </ButtonGroup>
-            <Button onClick={fetchProjects} variant="outline" size="sm">
-              <RefreshCw className="h-4 w-4" />
-            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -943,7 +942,10 @@ const Projects = () => {
         <ProjectFormSheet
           open={createSheetOpen}
           onOpenChange={setCreateSheetOpen}
-          onSuccess={fetchProjects}
+          onSuccess={() => {
+            setProjectsOverride(null);
+            void mutateProjects();
+          }}
         />
 
         {loading && <div className="text-center py-8">Loading...</div>}

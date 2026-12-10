@@ -133,7 +133,7 @@ export default function SideNav() {
             "w-full justify-start h-10 px-3 relative",
             isActive &&
               "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/90",
-            isCollapsed && "justify-center px-0 w-10",
+            isCollapsed && "justify-center px-0 w-10 pointer-coarse:w-11",
             level > 0 && !isCollapsed && "pl-12",
           )}
           onClick={() => handleItemClick(item.id, item.href, hasChildren)}
@@ -219,9 +219,8 @@ export default function SideNav() {
                 </h2>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon-sm"
                   onClick={toggleSidebar}
-                  className="h-8 w-8 p-0"
                   aria-label="Collapse sidebar"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -264,7 +263,7 @@ export default function SideNav() {
                     variant="ghost"
                     size="icon"
                     className={cn(
-                      "h-9 w-9 text-sidebar-foreground",
+                      "text-sidebar-foreground",
                       pathname?.startsWith(PORTAL_RESOURCES_HREF) &&
                         "bg-sidebar-accent text-sidebar-accent-foreground",
                     )}
@@ -285,7 +284,7 @@ export default function SideNav() {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="h-9 w-9 text-sidebar-foreground"
+                  className="text-sidebar-foreground"
                   aria-label="About the app"
                   onClick={() => setAboutOpen(true)}
                 >
@@ -301,7 +300,7 @@ export default function SideNav() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-9 w-9 text-sidebar-foreground"
+                  className="text-sidebar-foreground"
                   asChild
                 >
                   <a href={FEEDBACK_MAILTO} aria-label="Submit feedback">

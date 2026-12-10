@@ -48,6 +48,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -84,8 +89,11 @@ import {
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
-  Trash2,
   Loader2,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
 } from "lucide-react";
 
 /** Client-side mirror of the server's category transition rules (UX only —
@@ -1426,15 +1434,195 @@ export default function TasksBoardPage() {
     );
   };
 
+  const activeMobileFilterCount =
+    (projectFilter !== "all" ? 1 : 0) + (assigneeFilter !== "all" ? 1 : 0);
+
+  const bulkDeleteButton =
+    viewMode === "list" && selectedTaskIds.length > 0 ? (
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+        onClick={() => setBulkDeleteDialogOpen(true)}
+        aria-label={`Delete ${selectedTaskIds.length} selected task${selectedTaskIds.length === 1 ? "" : "s"}`}
+      >
+        <Trash2 className="h-4 w-4" />
+      </Button>
+    ) : null;
+
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <Input
-          placeholder="Search tasks or keys (e.g. ACME-12)…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-56"
-        />
+    <div className="flex h-full flex-col gap-3 px-0 py-3 md:gap-4 md:p-4">
+      {/* Mobile toolbar: compact 2-row layout */}
+      <div className="flex flex-col gap-2.5 md:hidden">
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              placeholder="Search tasks or keys…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className={cn("h-9 pl-9", search && "pr-8")}
+              aria-label="Search tasks or keys"
+            />
+            {search ? (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={cn(
+                  "h-9 shrink-0 gap-1.5 border-dashed px-3 text-xs",
+                  activeMobileFilterCount > 0 &&
+                    "border-primary/40 bg-primary/10 text-foreground",
+                )}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Filters</span>
+                {activeMobileFilterCount > 0 ? (
+                  <Badge
+                    variant="secondary"
+                    className="h-4 rounded-sm px-1 text-[10px] font-medium"
+                  >
+                    {activeMobileFilterCount}
+                  </Badge>
+                ) : null}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 space-y-3 p-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Project</Label>
+                <Select
+                  value={projectFilter}
+                  onValueChange={setProjectFilter}
+                >
+                  <SelectTrigger className="h-9 w-full">
+                    <SelectValue placeholder="All projects" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All projects</SelectItem>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={String(p.id)}>
+                        {p.key ? `${p.key} · ` : ""}
+                        {p.project_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">
+                  Assignee
+                </Label>
+                <Select
+                  value={assigneeFilter}
+                  onValueChange={setAssigneeFilter}
+                >
+                  <SelectTrigger className="h-9 w-full">
+                    <SelectValue placeholder="All assignees" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All assignees</SelectItem>
+                    {employees.map((e) => (
+                      <SelectItem key={e.id} value={String(e.id)}>
+                        {e.first_name} {e.last_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {activeMobileFilterCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-full text-xs"
+                  onClick={() => {
+                    setProjectFilter("all");
+                    setAssigneeFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : null}
+            </PopoverContent>
+          </Popover>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5">
+            <button
+              type="button"
+              aria-pressed={myTasksOnly}
+              onClick={() => setMyTasksOnly((v) => !v)}
+              className={cn(
+                "h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors",
+                myTasksOnly
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground",
+              )}
+            >
+              My tasks
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={overdueOnly}
+              onClick={() => handleOverdueChange(!overdueOnly)}
+              className={cn(
+                "inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors",
+                overdueOnly
+                  ? "border-destructive/40 bg-destructive/15 text-destructive"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>Overdue</span>
+            </button>
+          </div>
+
+          <CollectionPageToolbar
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            newAction={{
+              label: "New task",
+              onClick: startInlineAdd,
+              ariaLabel: "Create new task",
+            }}
+            className="shrink-0"
+          >
+            {bulkDeleteButton}
+          </CollectionPageToolbar>
+        </div>
+      </div>
+
+      {/* Desktop toolbar */}
+      <div className="hidden md:flex md:flex-wrap md:items-center md:gap-3">
+        <div className="relative w-56">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            placeholder="Search tasks or keys (e.g. ACME-12)…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-9 pl-9"
+          />
+        </div>
         <Select value={projectFilter} onValueChange={setProjectFilter}>
           <SelectTrigger className="w-44">
             <SelectValue placeholder="Project" />
@@ -1468,7 +1656,7 @@ export default function TasksBoardPage() {
             checked={myTasksOnly}
             onCheckedChange={setMyTasksOnly}
           />
-          <Label htmlFor="my-tasks" className="text-sm cursor-pointer">
+          <Label htmlFor="my-tasks" className="cursor-pointer text-sm">
             My tasks
           </Label>
         </div>
@@ -1480,7 +1668,7 @@ export default function TasksBoardPage() {
           />
           <Label
             htmlFor="overdue-tasks"
-            className="flex items-center gap-1.5 text-sm cursor-pointer"
+            className="flex cursor-pointer items-center gap-1.5 text-sm"
           >
             <AlertTriangle
               className={cn(
@@ -1501,17 +1689,7 @@ export default function TasksBoardPage() {
           }}
           className="ml-auto"
         >
-          {viewMode === "list" && selectedTaskIds.length > 0 && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => setBulkDeleteDialogOpen(true)}
-              aria-label={`Delete ${selectedTaskIds.length} selected task${selectedTaskIds.length === 1 ? "" : "s"}`}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          )}
+          {bulkDeleteButton}
         </CollectionPageToolbar>
       </div>
 

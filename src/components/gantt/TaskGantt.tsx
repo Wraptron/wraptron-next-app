@@ -57,16 +57,13 @@ import { TaskGanttDependenciesSheet } from "./TaskGanttDependenciesSheet";
 const HEADER_HEIGHT = 50;
 const ROW_HEIGHT = 44;
 const GANTT_HEIGHT = 480;
-const LIST_WIDTH_PX = 520;
-const LIST_CELL_WIDTH = `${LIST_WIDTH_PX}px`;
-const LIST_GRID_COLUMNS = "168px 88px 100px 96px 68px";
-const LIST_FIXED_STYLE: CSSProperties = {
-  width: LIST_WIDTH_PX,
-  minWidth: LIST_WIDTH_PX,
-  maxWidth: LIST_WIDTH_PX,
-  flex: "none",
-  boxSizing: "border-box",
-};
+const DESKTOP_TASK_COL_PX = 168;
+const MOBILE_TASK_COL_PX = 140;
+const EXTRA_LIST_COLS_PX = 88 + 100 + 96 + 68;
+const DESKTOP_LIST_WIDTH_PX = DESKTOP_TASK_COL_PX + EXTRA_LIST_COLS_PX;
+const MOBILE_LIST_WIDTH_PX = MOBILE_TASK_COL_PX + EXTRA_LIST_COLS_PX;
+const DESKTOP_LIST_GRID_COLUMNS = `${DESKTOP_TASK_COL_PX}px 88px 100px 96px 68px`;
+const MOBILE_LIST_GRID_COLUMNS = `${MOBILE_TASK_COL_PX}px 88px 100px 96px 68px`;
 const SAVE_DEBOUNCE_MS = 400;
 const PRE_STEPS = 1;
 
@@ -185,8 +182,35 @@ export function TaskGantt({
   const [viewDateToken, setViewDateToken] = useState(0);
   const [depsTaskId, setDepsTaskId] = useState<number | null>(null);
   const [scrollLeft, setScrollLeft] = useState(0);
+  const [isMobile, setIsMobile] = useState(false);
 
   const chartWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  const taskColWidth = isMobile ? MOBILE_TASK_COL_PX : DESKTOP_TASK_COL_PX;
+  const listWidthPx = isMobile ? MOBILE_LIST_WIDTH_PX : DESKTOP_LIST_WIDTH_PX;
+  const listCellWidth = `${listWidthPx}px`;
+  const listGridColumns = isMobile
+    ? MOBILE_LIST_GRID_COLUMNS
+    : DESKTOP_LIST_GRID_COLUMNS;
+  const listFixedStyle = useMemo<CSSProperties>(
+    () => ({
+      width: listWidthPx,
+      minWidth: listWidthPx,
+      maxWidth: listWidthPx,
+      flex: "none",
+      boxSizing: "border-box",
+    }),
+    [listWidthPx],
+  );
   const snapshotRef = useRef<LibTaskExtra[]>([]);
   const saveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
@@ -356,7 +380,7 @@ export function TaskGantt({
       window.cancelAnimationFrame(raf);
       scroller?.removeEventListener("scroll", onScroll);
     };
-  }, [viewMode, ganttTasks.length]);
+  }, [viewMode, ganttTasks.length, isMobile]);
 
   const persistSchedule = useCallback(
     async (taskId: string, payload: PendingSave, previous: LibTaskExtra[]) => {
@@ -463,11 +487,27 @@ export function TaskGantt({
   );
 
   const jumpToToday = () => {
+    if (isMobile && chartWrapRef.current && todayX != null) {
+      chartWrapRef.current.scrollTo({
+        left: Math.max(0, listWidthPx + todayX - taskColWidth - 24),
+        behavior: "smooth",
+      });
+      return;
+    }
     setScrollTarget("today");
     setViewDateToken((n) => n + 1);
   };
 
   const jumpToFirstTask = () => {
+    if (isMobile && chartWrapRef.current) {
+      const firstX =
+        todayColumnX(timelineDates, columnWidth, earliestStart) ?? 0;
+      chartWrapRef.current.scrollTo({
+        left: Math.max(0, listWidthPx + firstX - taskColWidth - 16),
+        behavior: "smooth",
+      });
+      return;
+    }
     setScrollTarget("first");
     setViewDateToken((n) => n + 1);
   };
@@ -493,21 +533,23 @@ export function TaskGantt({
       <div
         className="grid items-center border-b border-border bg-muted text-xs font-medium uppercase tracking-wide text-muted-foreground"
         style={{
-          ...LIST_FIXED_STYLE,
+          ...listFixedStyle,
           height: headerHeight,
-          gridTemplateColumns: LIST_GRID_COLUMNS,
+          gridTemplateColumns: listGridColumns,
           fontFamily,
           fontSize,
         }}
       >
-        <div className="truncate px-2">Task</div>
+        <div className="sticky left-0 z-20 flex h-full items-center truncate border-r border-border bg-muted px-2 md:static md:z-auto md:border-r-0">
+          Task
+        </div>
         <div className="truncate px-1">Start</div>
         <div className="truncate px-1">End</div>
         <div className="truncate px-1">Assignee</div>
         <div className="truncate px-1">Links</div>
       </div>
     ),
-    [],
+    [listFixedStyle, listGridColumns],
   );
 
   const TaskListTable = useCallback(
@@ -529,7 +571,7 @@ export function TaskGantt({
       setSelectedTask: (taskId: string) => void;
       onExpanderClick: (task: GanttLibTask) => void;
     }) => (
-      <div style={{ ...LIST_FIXED_STYLE, fontFamily, fontSize }}>
+      <div style={{ ...listFixedStyle, fontFamily, fontSize }}>
         {listTasks.map((t) => {
           const row = rowById.get(t.id);
           const overdue = row?.overdue ?? false;
@@ -549,21 +591,24 @@ export function TaskGantt({
             <div
               key={t.id}
               className={cn(
-                "grid cursor-pointer items-center border-b border-border text-sm",
+                "group grid cursor-pointer items-center border-b border-border text-sm",
                 selected ? "bg-accent/60" : "hover:bg-muted/40",
               )}
               style={{
                 height: rowHeight,
-                width: LIST_WIDTH_PX,
-                minWidth: LIST_WIDTH_PX,
-                maxWidth: LIST_WIDTH_PX,
-                gridTemplateColumns: LIST_GRID_COLUMNS,
-                flex: "none",
-                boxSizing: "border-box",
+                ...listFixedStyle,
+                gridTemplateColumns: listGridColumns,
               }}
               onClick={() => setSelectedTask(t.id)}
             >
-              <div className="flex min-w-0 items-center gap-1 px-2">
+              <div
+                className={cn(
+                  "sticky left-0 z-20 flex h-full min-w-0 items-center gap-1 border-r border-border px-2 md:static md:z-auto md:border-r-0 md:bg-transparent md:group-hover:bg-transparent",
+                  selected
+                    ? "bg-accent md:bg-transparent"
+                    : "bg-card group-hover:bg-muted",
+                )}
+              >
                 {conflicts.length > 0 ? (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -629,7 +674,7 @@ export function TaskGantt({
         })}
       </div>
     ),
-    [mappedRows, rowById],
+    [listFixedStyle, listGridColumns, mappedRows, rowById],
   );
 
   if (tasks.length === 0 || ganttTasks.length === 0) {
@@ -649,7 +694,11 @@ export function TaskGantt({
   }
 
   const todayLineLeft =
-    todayX != null ? LIST_WIDTH_PX + todayX - scrollLeft : null;
+    todayX != null
+      ? isMobile
+        ? listWidthPx + todayX
+        : listWidthPx + todayX - scrollLeft
+      : null;
 
   return (
     <div className={cn("task-gantt-theme space-y-3", className)}>
@@ -735,58 +784,61 @@ export function TaskGantt({
         </p>
       ) : null}
 
-      <div
-        ref={chartWrapRef}
-        className="task-gantt-chart"
-      >
-        <Gantt
-          key={`gantt-${viewMode}-${viewDateToken}`}
-          tasks={ganttTasks}
-          viewMode={viewMode}
-          viewDate={jumpViewDate}
-          preStepsCount={PRE_STEPS}
-          onDateChange={handleDateChange}
-          onProgressChange={handleProgressChange}
-          listCellWidth={LIST_CELL_WIDTH}
-          columnWidth={columnWidth}
-          rowHeight={ROW_HEIGHT}
-          headerHeight={HEADER_HEIGHT}
-          ganttHeight={GANTT_HEIGHT}
-          barCornerRadius={4}
-          barFill={60}
-          handleWidth={8}
-          fontSize="12px"
-          fontFamily={GANTT_FONT}
-          barBackgroundColor={GANTT_CATEGORY_BAR.backlog.background}
-          barBackgroundSelectedColor={GANTT_CATEGORY_BAR.backlog.background}
-          barProgressColor={GANTT_CATEGORY_BAR.backlog.progress}
-          barProgressSelectedColor={GANTT_CATEGORY_BAR.backlog.progress}
-          todayColor={GANTT_TODAY_COLOR}
-          arrowColor="var(--muted-foreground)"
-          TaskListHeader={TaskListHeader}
-          TaskListTable={TaskListTable}
-        />
+      <div ref={chartWrapRef} className="task-gantt-chart">
+        <div className="relative w-max md:static md:w-full">
+          <Gantt
+            key={`gantt-${viewMode}-${viewDateToken}-${isMobile ? "m" : "d"}`}
+            tasks={ganttTasks}
+            viewMode={viewMode}
+            viewDate={jumpViewDate}
+            preStepsCount={PRE_STEPS}
+            onDateChange={handleDateChange}
+            onProgressChange={handleProgressChange}
+            listCellWidth={listCellWidth}
+            columnWidth={columnWidth}
+            rowHeight={ROW_HEIGHT}
+            headerHeight={HEADER_HEIGHT}
+            ganttHeight={isMobile ? 0 : GANTT_HEIGHT}
+            barCornerRadius={4}
+            barFill={60}
+            handleWidth={8}
+            fontSize="12px"
+            fontFamily={GANTT_FONT}
+            barBackgroundColor={GANTT_CATEGORY_BAR.backlog.background}
+            barBackgroundSelectedColor={GANTT_CATEGORY_BAR.backlog.background}
+            barProgressColor={GANTT_CATEGORY_BAR.backlog.progress}
+            barProgressSelectedColor={GANTT_CATEGORY_BAR.backlog.progress}
+            todayColor={GANTT_TODAY_COLOR}
+            arrowColor="var(--muted-foreground)"
+            TaskListHeader={TaskListHeader}
+            TaskListTable={TaskListTable}
+          />
 
-        {/* Thin today line + label (Day/Week/Month). pointer-events:none so bars stay draggable. */}
-        {todayLineLeft != null && todayLineLeft >= LIST_WIDTH_PX - 2 ? (
-          <div
-            className="pointer-events-none absolute top-0 z-20"
-            style={{
-              left: todayLineLeft,
-              height: "100%",
-              width: 0,
-            }}
-            aria-hidden
-          >
-            <div className="absolute left-0 top-0 -translate-x-1/2 rounded-b bg-primary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground shadow">
-              Today
-            </div>
+          {/* Thin today line + label (Day/Week/Month). pointer-events:none so bars stay draggable. */}
+          {todayLineLeft != null &&
+          (isMobile || todayLineLeft >= listWidthPx - 2) ? (
             <div
-              className="absolute left-0 top-5 bottom-0 w-0.5 -translate-x-1/2 bg-primary"
-              style={{ opacity: 0.85 }}
-            />
-          </div>
-        ) : null}
+              className={cn(
+                "pointer-events-none absolute top-0",
+                isMobile ? "z-10" : "z-20",
+              )}
+              style={{
+                left: todayLineLeft,
+                height: "100%",
+                width: 0,
+              }}
+              aria-hidden
+            >
+              <div className="absolute left-0 top-0 -translate-x-1/2 rounded-b bg-primary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground shadow">
+                Today
+              </div>
+              <div
+                className="absolute left-0 top-5 bottom-0 w-0.5 -translate-x-1/2 bg-primary"
+                style={{ opacity: 0.85 }}
+              />
+            </div>
+          ) : null}
+        </div>
       </div>
 
       <TaskGanttDependenciesSheet

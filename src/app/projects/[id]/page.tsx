@@ -42,6 +42,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+import { formatProjectDate } from "@/lib/format-date";
 import {
   projectsApi,
   integrationsApi,
@@ -80,6 +81,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { GitHubIntegration } from "@/components/github-integration";
 import { ProjectFormSheet } from "@/components/project-form-sheet";
+import { mutateResource } from "@/lib/swr";
 import {
   TaskListInlineTitleInput,
   TaskListInlineAddRow,
@@ -120,10 +122,8 @@ import {
   ArrowDown,
   ArrowUpDown,
   Filter,
-  Calendar,
   GanttChart,
   Trash2,
-  ChevronLeft,
   FileText,
   Printer,
   Github,
@@ -155,7 +155,8 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
   onOpenChange,
   project,
 }) => {
-  const formatDate = (dateString?: string) => {
+  /** Locale long-form formatter kept for target_date in the charter. */
+  const formatTargetDate = (dateString?: string) => {
     if (!dateString) return "Not set";
     return new Date(dateString).toLocaleDateString("en-US", {
       year: "numeric",
@@ -238,7 +239,7 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               </div>
               <div>
                 <span className="font-semibold">Created:</span>{" "}
-                {formatDate(project.created_at)}
+                {formatProjectDate(project.created_at)}
               </div>
             </div>
           </div>
@@ -254,9 +255,9 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               {project.other_service_description
                 ? ` and ${project.other_service_description}`
                 : ""}
-              . The project is scheduled to start on{" "}
-              {formatDate(project.start_date)} with a target completion date of{" "}
-              {formatDate(project.target_date)}.
+              . The project was created on{" "}
+              {formatProjectDate(project.created_at)} with a target completion
+              date of {formatTargetDate(project.target_date)}.
             </p>
           </div>
 
@@ -411,13 +412,10 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               4. Milestones & Releases
             </h2>
             <div className="text-sm text-muted-foreground">
-              <div className="flex items-center justify-between py-2 border-b border-border max-w-md">
-                <span className="font-medium">Project Start</span>
-                <span>{formatDate(project.start_date)}</span>
-              </div>
+              {/* Milestones start-date row removed to avoid a second Created label. */}
               <div className="flex items-center justify-between py-2 border-b border-border max-w-md">
                 <span className="font-medium">Target Completion</span>
-                <span>{formatDate(project.target_date)}</span>
+                <span>{formatTargetDate(project.target_date)}</span>
               </div>
               {/* Future: If we add a releases array to the Project type, iterate here */}
             </div>
@@ -511,6 +509,7 @@ export default function ProjectPage() {
     try {
       const data = await projectsApi.getById(projectId);
       setProject(data);
+      void mutateResource("/api/projects");
     } catch (err) {
       console.error("Error refreshing project:", err);
     }
@@ -567,7 +566,8 @@ export default function ProjectPage() {
     );
   }
 
-  const formatDate = (dateString?: string) => {
+  /** Locale long-form formatter kept for target_date on the overview card. */
+  const formatTargetDate = (dateString?: string) => {
     if (!dateString) return "Not set";
     return new Date(dateString).toLocaleDateString("en-US", {
       year: "numeric",
@@ -600,7 +600,7 @@ export default function ProjectPage() {
                 {project.status}
               </Badge>
               <span className="text-sm text-muted-foreground truncate">
-                Created {formatDate(project.created_at)}
+                Created {formatProjectDate(project.created_at)}
               </span>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
@@ -702,15 +702,19 @@ export default function ProjectPage() {
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">
-                      Start Date
+                      Created
                     </p>
-                    <p className="text-sm">{formatDate(project.start_date)}</p>
+                    <p className="text-sm">
+                      {formatProjectDate(project.created_at)}
+                    </p>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">
                       Target Date
                     </p>
-                    <p className="text-sm">{formatDate(project.target_date)}</p>
+                    <p className="text-sm">
+                      {formatTargetDate(project.target_date)}
+                    </p>
                   </div>
                 </div>
                 <div className="pt-4 border-t">
@@ -854,7 +858,7 @@ export default function ProjectPage() {
 }
 
 // Task View Switcher Component
-type TaskViewMode = "list" | "board" | "card" | "calendar" | "gantt";
+type TaskViewMode = "list" | "board" | "card" | "gantt";
 
 const PROJECT_TASKS_VIEW_KEY = "project_tasks_view_mode";
 
@@ -880,7 +884,6 @@ function TaskViewSwitcher({
         saved === "list" ||
         saved === "board" ||
         saved === "card" ||
-        saved === "calendar" ||
         saved === "gantt"
       ) {
         return saved as TaskViewMode;
@@ -943,15 +946,6 @@ function TaskViewSwitcher({
             <LayoutGrid className="h-4 w-4" />
           </Button>
           <Button
-            variant={viewMode === "calendar" ? "default" : "ghost"}
-            size="sm"
-            onClick={() => setViewMode("calendar")}
-            className="h-8"
-            title="Calendar"
-          >
-            <Calendar className="h-4 w-4" />
-          </Button>
-          <Button
             variant={viewMode === "gantt" ? "default" : "ghost"}
             size="sm"
             onClick={() => setViewMode("gantt")}
@@ -983,13 +977,6 @@ function TaskViewSwitcher({
       )}
       {viewMode === "card" && (
         <TaskCardView
-          tasks={tasks}
-          projectId={projectId}
-          onUpdate={refreshTasks}
-        />
-      )}
-      {viewMode === "calendar" && (
-        <TaskCalendarView
           tasks={tasks}
           projectId={projectId}
           onUpdate={refreshTasks}
@@ -2535,194 +2522,6 @@ function TaskCardView({
         </Link>
       ))}
     </div>
-  );
-}
-
-// Task Calendar View Component
-function TaskCalendarView({
-  tasks,
-  projectId,
-  onUpdate,
-}: {
-  tasks: Task[];
-  projectId: number;
-  onUpdate: () => void;
-}) {
-  const [currentDate, setCurrentDate] = useState(new Date());
-
-  const getDaysInMonth = (year: number, month: number) => {
-    return new Date(year, month + 1, 0).getDate();
-  };
-
-  const getFirstDayOfMonth = (year: number, month: number) => {
-    return new Date(year, month, 1).getDay();
-  };
-
-  const prevMonth = () => {
-    setCurrentDate(
-      new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1),
-    );
-  };
-
-  const nextMonth = () => {
-    setCurrentDate(
-      new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1),
-    );
-  };
-
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
-  const daysInMonth = getDaysInMonth(year, month);
-  const firstDay = getFirstDayOfMonth(year, month);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const monthNames = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ];
-
-  const days = [];
-  // Add empty slots for days before start of month
-  for (let i = 0; i < firstDay; i++) {
-    days.push(
-      <div
-        key={`empty-${i}`}
-        className="h-32 bg-muted/50 border-b border-r"
-      />,
-    );
-  }
-
-  // Add actual days
-  for (let d = 1; d <= daysInMonth; d++) {
-    const currentDayDate = new Date(year, month, d);
-    currentDayDate.setHours(0, 0, 0, 0);
-
-    const isToday =
-      d === today.getDate() &&
-      month === today.getMonth() &&
-      year === today.getFullYear();
-
-    // Find tasks active on this day
-    const dayTasks = tasks.filter((task) => {
-      const startDate = task.start_date
-        ? new Date(task.start_date)
-        : new Date(task.created_at);
-      startDate.setHours(0, 0, 0, 0);
-
-      const endDate = task.end_date
-        ? new Date(task.end_date)
-        : new Date(startDate);
-      endDate.setHours(0, 0, 0, 0);
-
-      // Ensure endDate is at least startDate (sanity check)
-      if (endDate < startDate) {
-        endDate.setTime(startDate.getTime());
-      }
-
-      return currentDayDate >= startDate && currentDayDate <= endDate;
-    });
-
-    days.push(
-      <div
-        key={`day-${d}`}
-        className={`h-32 border-b border-r p-2 overflow-y-auto ${isToday ? "bg-blue-50 dark:bg-blue-950/30" : "bg-background"}`}
-      >
-        <div
-          className={`text-sm font-medium mb-1 ${isToday ? "text-blue-600" : "text-foreground"}`}
-        >
-          {d}
-        </div>
-        <div className="space-y-1">
-          {dayTasks.map((task) => (
-            <Link
-              key={task.id}
-              href={`/projects/${projectId}/tasks/${task.id}`}
-            >
-              <div
-                className="text-xs p-1 rounded border shadow-sm truncate cursor-pointer hover:shadow-md transition-shadow"
-                style={{
-                  backgroundColor:
-                    task.status === "completed" || task.status === "done"
-                      ? "#f0fdf4" // green-50
-                      : task.status === "in_progress"
-                        ? "#fefce8" // yellow-50
-                        : "#ffffff", // white
-                  borderColor:
-                    task.status === "completed" || task.status === "done"
-                      ? "#bbf7d0" // green-200
-                      : task.status === "in_progress"
-                        ? "#fde047" // yellow-200
-                        : "#e5e7eb", // gray-200
-                }}
-              >
-                {task.title}
-              </div>
-            </Link>
-          ))}
-        </div>
-      </div>,
-    );
-  }
-
-  return (
-    <Card>
-      <div className="p-4 border-b flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <h2 className="text-lg font-semibold text-foreground">
-            {monthNames[month]} {year}
-          </h2>
-          <div className="flex items-center border rounded-md">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={prevMonth}
-              className="h-8 w-8 hover:bg-muted"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={nextMonth}
-              className="h-8 w-8 hover:bg-muted"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setCurrentDate(new Date())}
-        >
-          Today
-        </Button>
-      </div>
-      <CardContent className="p-0">
-        <div className="grid grid-cols-7 border-b bg-muted">
-          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
-            <div
-              key={day}
-              className="py-2 text-center text-xs font-semibold text-muted-foreground uppercase tracking-wider border-r last:border-r-0"
-            >
-              {day}
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 border-l">{days}</div>
-      </CardContent>
-    </Card>
   );
 }
 
