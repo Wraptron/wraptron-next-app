@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ColumnResizeHandle } from "@/components/column-resize-handle";
 import {
   SELECTION_COLUMN_ID,
+  useIsBelowSm,
   useResizableTableColumns,
   type ColumnWidthMap,
 } from "@/lib/resizable-table-columns";
@@ -277,7 +278,8 @@ export function CollectionView({
   const resolvedPrimaryColumnId = primaryColumnId ?? columns[0]?.id;
   const selectionEnabled = selectable || !!onSelectedIdsChange;
   const colSpan = columns.length + (selectionEnabled ? 1 : 0);
-  const checkboxColClass = compactRows ? "w-[40px] sm:w-[50px]" : "w-[50px]";
+  const belowSm = useIsBelowSm();
+  const checkboxColClass = compactRows ? "w-10 !px-2" : "w-[50px]";
   const compactCellPad = compactRows ? "py-0" : undefined;
   const resizeEnabled =
     resizableColumns &&
@@ -442,9 +444,13 @@ export function CollectionView({
 
       <Table
         className={cn((compactRows || resizeEnabled) && "table-fixed")}
-        style={resizeEnabled && tableWidthStyle ? { width: tableWidthStyle } : undefined}
+        style={
+          resizeEnabled && tableWidthStyle && !(compactRows && belowSm)
+            ? { width: tableWidthStyle }
+            : undefined
+        }
       >
-        {resizeEnabled ? (
+        {resizeEnabled && !(compactRows && belowSm) ? (
           <colgroup>
             {selectionEnabled ? (
               <col

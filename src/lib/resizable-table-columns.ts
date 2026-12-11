@@ -1,12 +1,48 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 export const SELECTION_COLUMN_ID = "__selection";
 
 export const MIN_COL_WIDTH = 60;
+/** Checkbox is 16px; 36px is the control plus a little padding. */
+export const MIN_CHECKBOX_COL_WIDTH = 36;
 export const MAX_TITLE_COL_WIDTH = 2000;
 export const MAX_OTHER_COL_WIDTH = 400;
+
+/** Checkbox column: 16px control plus px-2. */
+export const TASK_CHECKBOX_COL_WIDTH = 40;
+/**
+ * Mono text-xs keys on one line. Longest real key is WRAP2-14 (8 chars);
+ * 100px also fits a 6-letter key plus a 3-digit number.
+ */
+export const TASK_KEY_COL_WIDTH = 100;
+/**
+ * Assignee and Approver. 56px clips the header. 80px still parks the last
+ * letter of "Approver" on the cell edge once the project list's drag handle
+ * is included, so both columns are 96px.
+ */
+export const TASK_PERSON_COL_WIDTH = 96;
+
+/**
+ * Bump when checkbox/key defaults change so previously saved widths
+ * (including the 60px clamp of the old 50px checkbox) are not reapplied.
+ */
+const COL_WIDTH_LAYOUT_VERSION = 2;
+
+const LAYOUT_RESET_COLUMN_IDS = new Set<string>([
+  SELECTION_COLUMN_ID,
+  "key",
+]);
+
+/** Previous assignee default, and that default after the 60px clamp. */
+const LEGACY_ASSIGNEE_WIDTHS = new Set([56, 60]);
 
 /** `null` means remaining-space / auto (used for Title until the user resizes it). */
 export type ColumnWidthMap = Record<string, number | null>;
@@ -16,23 +52,25 @@ export const PROJECT_TASKS_COL_WIDTHS_KEY = "project_tasks_list_col_widths";
 
 /** Defaults for org `/tasks` list (title stays auto until resized). */
 export const ORG_TASKS_DEFAULT_COL_WIDTHS: ColumnWidthMap = {
-  [SELECTION_COLUMN_ID]: 50,
-  key: 100,
+  [SELECTION_COLUMN_ID]: TASK_CHECKBOX_COL_WIDTH,
+  key: TASK_KEY_COL_WIDTH,
   title: null,
   status: 140,
   priority: 100,
-  assignee: 56,
+  assignee: TASK_PERSON_COL_WIDTH,
+  approver: TASK_PERSON_COL_WIDTH,
   deadline: 130,
 };
 
 /** Defaults for project TaskListView (title stays auto until resized). */
 export const PROJECT_TASKS_DEFAULT_COL_WIDTHS: ColumnWidthMap = {
-  [SELECTION_COLUMN_ID]: 50,
-  key: 100,
+  [SELECTION_COLUMN_ID]: TASK_CHECKBOX_COL_WIDTH,
+  key: TASK_KEY_COL_WIDTH,
   title: null,
   status: 140,
   priority: 100,
-  assignee: 56,
+  assignee: TASK_PERSON_COL_WIDTH,
+  approver: TASK_PERSON_COL_WIDTH,
   end_date: 130,
 };
 
@@ -43,6 +81,11 @@ export function maxWidthForColumn(
   return columnId === titleColumnId ? MAX_TITLE_COL_WIDTH : MAX_OTHER_COL_WIDTH;
 }
 
+export function minWidthForColumn(columnId: string): number {
+  if (columnId === SELECTION_COLUMN_ID) return MIN_CHECKBOX_COL_WIDTH;
+  return MIN_COL_WIDTH;
+}
+
 export function clampColumnWidth(
   columnId: string,
   width: number,
@@ -50,8 +93,34 @@ export function clampColumnWidth(
 ): number {
   return Math.min(
     maxWidthForColumn(columnId, titleColumnId),
-    Math.max(MIN_COL_WIDTH, Math.round(width)),
+    Math.max(minWidthForColumn(columnId), Math.round(width)),
   );
+}
+
+function layoutVersionStorageKey(storageKey: string): string {
+  return `${storageKey}__layout`;
+}
+
+function readLayoutVersion(storageKey: string): number {
+  try {
+    const raw = window.localStorage.getItem(layoutVersionStorageKey(storageKey));
+    if (raw == null || raw === "") return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeLayoutVersion(storageKey: string): void {
+  try {
+    window.localStorage.setItem(
+      layoutVersionStorageKey(storageKey),
+      String(COL_WIDTH_LAYOUT_VERSION),
+    );
+  } catch {
+    // Ignore quota / private-mode failures.
+  }
 }
 
 function isValidWidthMap(
@@ -82,9 +151,21 @@ export function loadColumnWidths(
     const allowed = new Set(Object.keys(defaults));
     if (!isValidWidthMap(parsed, allowed)) return next;
 
+    const staleLayout = readLayoutVersion(storageKey) < COL_WIDTH_LAYOUT_VERSION;
+
     for (const id of allowed) {
       if (!(id in parsed)) continue;
+      // Old checkbox/key widths kept the gap; use the new defaults instead.
+      if (staleLayout && LAYOUT_RESET_COLUMN_IDS.has(id)) continue;
       const value = parsed[id];
+      if (
+        staleLayout &&
+        id === "assignee" &&
+        typeof value === "number" &&
+        LEGACY_ASSIGNEE_WIDTHS.has(value)
+      ) {
+        continue;
+      }
       if (value === null) {
         next[id] = null;
       } else if (typeof value === "number") {
@@ -118,6 +199,23 @@ export function sumDefinedWidths(widths: ColumnWidthMap): number {
   return sum;
 }
 
+const BELOW_SM_QUERY = "(max-width: 639px)";
+
+function subscribeBelowSm(onStoreChange: () => void): () => void {
+  const media = window.matchMedia(BELOW_SM_QUERY);
+  media.addEventListener("change", onStoreChange);
+  return () => media.removeEventListener("change", onStoreChange);
+}
+
+/** True below the `sm` breakpoint (640px), where Priority, Approver, and Deadline hide. */
+export function useIsBelowSm(): boolean {
+  return useSyncExternalStore(
+    subscribeBelowSm,
+    () => window.matchMedia(BELOW_SM_QUERY).matches,
+    () => false,
+  );
+}
+
 export function useResizableTableColumns({
   storageKey,
   defaults,
@@ -136,6 +234,7 @@ export function useResizableTableColumns({
   useEffect(() => {
     if (!enabled) return;
     saveColumnWidths(storageKey, widths);
+    writeLayoutVersion(storageKey);
   }, [enabled, storageKey, widths]);
 
   const setColumnWidth = useCallback(
