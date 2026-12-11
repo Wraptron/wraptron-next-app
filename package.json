@@ -8,6 +8,7 @@
 		"build:next": "next build --webpack",
 		"start": "next start",
 		"lint": "next lint",
+		"test:target-date": "node --experimental-strip-types scripts/test-target-date.mts",
 		"postinstall": "patch-package",
 		"deploy": "opennextjs-cloudflare build",
 		"cf:deploy": "opennextjs-cloudflare build && wrangler deploy",

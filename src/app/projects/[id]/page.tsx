@@ -42,7 +42,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+import { TargetDateStatusLabel } from "@/components/target-date-status-label";
 import { formatProjectDate } from "@/lib/format-date";
+import {
+  buildStatusMetaByName,
+  compareTasksByDefaultOrder,
+  statusWorkflowSortKey,
+} from "@/lib/task-list-order";
 import {
   projectsApi,
   integrationsApi,
@@ -610,6 +616,10 @@ export default function ProjectPage() {
               <span className="text-sm text-muted-foreground truncate">
                 Created {formatProjectDate(project.created_at)}
               </span>
+              <TargetDateStatusLabel
+                targetDate={project.target_date}
+                projectStatus={project.status}
+              />
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
               <Button
@@ -723,6 +733,11 @@ export default function ProjectPage() {
                     <p className="text-sm">
                       {formatTargetDate(project.target_date)}
                     </p>
+                    <TargetDateStatusLabel
+                      targetDate={project.target_date}
+                      projectStatus={project.status}
+                      className="mt-0.5 block"
+                    />
                   </div>
                 </div>
                 <div className="pt-4 border-t">
@@ -972,7 +987,7 @@ function TaskViewSwitcher({
           projectId={projectId}
           projectKey={projectKey}
           projectManagerEmployeeId={projectManagerEmployeeId}
-          onUpdate={refreshTasks}
+          onUpdate={onTaskUpdate}
           inlineAddRequestId={inlineAddRequestId}
         />
       )}
@@ -1861,10 +1876,17 @@ function TaskListView({
     return baseOptions;
   };
 
+  const statusMetaByName = useMemo(
+    () => buildStatusMetaByName(statuses),
+    [statuses],
+  );
+
   const getSortValue = (task: Task, key: string) => {
     switch (key) {
       case "key":
         return getTaskKey(task);
+      case "status":
+        return statusWorkflowSortKey(task.status, statusMetaByName);
       case "assignee":
         return formatEmployeeName(
           task.assigned_employee_id != null
@@ -1926,15 +1948,15 @@ function TaskListView({
   };
 
   const handleSort = (columnId: string) => {
-    let direction: "asc" | "desc" = "asc";
-    if (
-      sortConfig &&
-      sortConfig.key === columnId &&
-      sortConfig.direction === "asc"
-    ) {
-      direction = "desc";
-    }
-    setSortConfig({ key: columnId, direction });
+    setSortConfig((current) => {
+      if (current?.key === columnId) {
+        if (current.direction === "asc") {
+          return { key: columnId, direction: "desc" };
+        }
+        return null;
+      }
+      return { key: columnId, direction: "asc" };
+    });
   };
 
   const handleFilterChange = (columnId: string, value: string) => {
@@ -1985,10 +2007,7 @@ function TaskListView({
         })
         .sort((a, b) => {
           if (!sortConfig) {
-            return (
-              new Date(b.created_at).getTime() -
-              new Date(a.created_at).getTime()
-            );
+            return compareTasksByDefaultOrder(a, b, statusMetaByName);
           }
           const { key, direction } = sortConfig;
           const valA = getSortValue(a, key);
@@ -2001,7 +2020,15 @@ function TaskListView({
           const compareRes = valA < valB ? -1 : 1;
           return direction === "asc" ? compareRes : -compareRes;
         }),
-    [mergedTasks, columns, filters, sortConfig, employeesById, projectKey],
+    [
+      mergedTasks,
+      columns,
+      filters,
+      sortConfig,
+      employeesById,
+      projectKey,
+      statusMetaByName,
+    ],
   );
 
   const renderCellContent = (task: Task, columnId: string) => {
@@ -2351,6 +2378,8 @@ function TaskListView({
                         ) : (
                           <ArrowDown className="h-3 w-3 shrink-0" />
                         )
+                      ) : !sortConfig && column.id === "status" ? (
+                        <ArrowDown className="h-3 w-3 shrink-0" />
                       ) : (
                         <ArrowUpDown className="h-3 w-3 shrink-0 opacity-0 group-hover:opacity-30" />
                       )}
