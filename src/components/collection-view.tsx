@@ -12,6 +12,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ColumnResizeHandle } from "@/components/column-resize-handle";
+import {
+  SELECTION_COLUMN_ID,
+  useResizableTableColumns,
+  type ColumnWidthMap,
+} from "@/lib/resizable-table-columns";
 import { cn } from "@/lib/utils";
 
 export type CollectionItem = {
@@ -158,6 +164,19 @@ interface CollectionViewProps {
   }) => React.ReactNode;
   /** Optional row rendered at the top of the table body (e.g. inline create). */
   leadingRow?: React.ReactNode;
+  /**
+   * Opt-in compact task-list density: fixed 44px rows, table-fixed layout,
+   * tighter cell padding. Other collection pages must leave this unset.
+   */
+  compactRows?: boolean;
+  /**
+   * Opt-in Excel-style column resize. Requires `columnWidthStorageKey` and
+   * `defaultColumnWidths`. Other collection pages must leave this unset.
+   */
+  resizableColumns?: boolean;
+  columnWidthStorageKey?: string;
+  defaultColumnWidths?: ColumnWidthMap;
+  titleColumnId?: string;
 }
 
 function buildDefaultColumns(
@@ -242,11 +261,33 @@ export function CollectionView({
   renderHeaderRow,
   renderFooterRow,
   leadingRow,
+  compactRows = false,
+  resizableColumns = false,
+  columnWidthStorageKey,
+  defaultColumnWidths,
+  titleColumnId = "title",
 }: CollectionViewProps) {
   const columns = columnsProp ?? buildDefaultColumns(items, columnLabels);
   const resolvedPrimaryColumnId = primaryColumnId ?? columns[0]?.id;
   const selectionEnabled = selectable || !!onSelectedIdsChange;
   const colSpan = columns.length + (selectionEnabled ? 1 : 0);
+  const checkboxColClass = compactRows ? "w-[40px] sm:w-[50px]" : "w-[50px]";
+  const compactCellPad = compactRows ? "py-0" : undefined;
+  const resizeEnabled =
+    resizableColumns &&
+    !!columnWidthStorageKey &&
+    !!defaultColumnWidths;
+  const {
+    widths: columnWidths,
+    setColumnWidth,
+    resetColumnWidth,
+    tableWidthStyle,
+  } = useResizableTableColumns({
+    storageKey: columnWidthStorageKey ?? "unused",
+    defaults: defaultColumnWidths ?? {},
+    enabled: resizeEnabled,
+    titleColumnId,
+  });
   const [sortConfig, setSortConfig] = useState<{
     columnId: string;
     direction: SortDirection;
@@ -340,8 +381,16 @@ export function CollectionView({
       return (
         <Link
           href={href}
-          className="font-medium text-foreground hover:underline"
+          className={cn(
+            "font-medium text-foreground hover:underline",
+            compactRows && "block min-w-0 truncate",
+          )}
           onClick={(e) => e.stopPropagation()}
+          title={
+            compactRows && typeof item.title === "string"
+              ? item.title
+              : undefined
+          }
         >
           {renderCellValue(value)}
         </Link>
@@ -349,7 +398,18 @@ export function CollectionView({
     }
 
     if (isPrimary) {
-      return <span className="font-medium">{renderCellValue(value)}</span>;
+      return (
+        <span
+          className={cn("font-medium", compactRows && "block min-w-0 truncate")}
+          title={
+            compactRows && typeof item.title === "string"
+              ? item.title
+              : undefined
+          }
+        >
+          {renderCellValue(value)}
+        </span>
+      );
     }
 
     return renderCellValue(value);
@@ -373,11 +433,45 @@ export function CollectionView({
         </div>
       )}
 
-      <Table>
+      <Table
+        className={cn((compactRows || resizeEnabled) && "table-fixed")}
+        style={resizeEnabled && tableWidthStyle ? { width: tableWidthStyle } : undefined}
+      >
+        {resizeEnabled ? (
+          <colgroup>
+            {selectionEnabled ? (
+              <col
+                style={{
+                  width:
+                    columnWidths[SELECTION_COLUMN_ID] != null
+                      ? `${columnWidths[SELECTION_COLUMN_ID]}px`
+                      : undefined,
+                }}
+              />
+            ) : null}
+            {columns.map((column) => {
+              const width = columnWidths[column.id];
+              return (
+                <col
+                  key={column.id}
+                  style={{
+                    width: typeof width === "number" ? `${width}px` : undefined,
+                  }}
+                />
+              );
+            })}
+          </colgroup>
+        ) : null}
         <TableHeader className="bg-muted/50">
-          <TableRow className="hover:bg-transparent">
+          <TableRow className={cn("hover:bg-transparent", compactRows && "h-11")}>
             {selectionEnabled && (
-              <TableHead className="w-[50px]">
+              <TableHead
+                className={cn(
+                  checkboxColClass,
+                  compactCellPad,
+                  resizeEnabled && "relative",
+                )}
+              >
                 <Checkbox
                   checked={headerChecked}
                   onCheckedChange={toggleAllItems}
@@ -385,6 +479,15 @@ export function CollectionView({
                   disabled={loading || items.length === 0}
                   aria-label="Select all rows"
                 />
+                {resizeEnabled ? (
+                  <ColumnResizeHandle
+                    columnId={SELECTION_COLUMN_ID}
+                    widths={columnWidths}
+                    onResize={setColumnWidth}
+                    onReset={resetColumnWidth}
+                    titleColumnId={titleColumnId}
+                  />
+                ) : null}
               </TableHead>
             )}
             {columns.map((column) => {
@@ -398,6 +501,9 @@ export function CollectionView({
                   key={column.id}
                   className={cn(
                     column.headerClassName,
+                    compactCellPad,
+                    compactRows && "whitespace-nowrap",
+                    resizeEnabled && "relative",
                     sortable &&
                     "group cursor-pointer select-none transition-colors hover:bg-muted/50",
                   )}
@@ -414,9 +520,20 @@ export function CollectionView({
                     className={cn(
                       "flex items-center gap-1",
                       isRightAligned && "justify-end",
+                      column.id === resolvedPrimaryColumnId &&
+                        compactRows &&
+                        "min-w-0",
                     )}
                   >
-                    {column.header}
+                    <span
+                      className={cn(
+                        column.id === resolvedPrimaryColumnId &&
+                          compactRows &&
+                          "truncate",
+                      )}
+                    >
+                      {column.header}
+                    </span>
                     {sortable &&
                       (isActive ? (
                         sortConfig.direction === "asc" ? (
@@ -428,6 +545,15 @@ export function CollectionView({
                         <ArrowUpDown className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-50" />
                       ))}
                   </div>
+                  {resizeEnabled ? (
+                    <ColumnResizeHandle
+                      columnId={column.id}
+                      widths={columnWidths}
+                      onResize={setColumnWidth}
+                      onReset={resetColumnWidth}
+                      titleColumnId={titleColumnId}
+                    />
+                  ) : null}
                 </TableHead>
               );
             })}
@@ -514,6 +640,7 @@ export function CollectionView({
                         (onRowClick || getRowHref) &&
                         "cursor-pointer hover:bg-muted/50",
                         isSelected && "bg-accent",
+                        compactRows && "h-11",
                       )}
                       onClick={
                         onRowClick ? () => onRowClick(item) : undefined
@@ -521,7 +648,7 @@ export function CollectionView({
                     >
                       {selectionEnabled && (
                         <TableCell
-                          className="w-[50px]"
+                          className={cn(checkboxColClass, compactCellPad)}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <Checkbox
@@ -537,7 +664,13 @@ export function CollectionView({
                       {columns.map((column) => (
                         <TableCell
                           key={column.id}
-                          className={column.className}
+                          className={cn(
+                            column.className,
+                            compactCellPad,
+                            compactRows &&
+                              column.id !== resolvedPrimaryColumnId &&
+                              "whitespace-nowrap overflow-hidden",
+                          )}
                         >
                           {renderDataCell(item, column)}
                         </TableCell>

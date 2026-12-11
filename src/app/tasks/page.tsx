@@ -68,6 +68,7 @@ import {
   listInlineSelectClassName,
   TASK_PRIORITY_OPTIONS,
 } from "@/components/task-list-add-row";
+import { TaskAssigneeAvatarSelect } from "@/components/task-assignee-avatar-select";
 import {
   TableCell,
   TableRow,
@@ -78,10 +79,11 @@ import {
   isTaskUnassigned,
   isTaskNoDeadline,
 } from "@/lib/filter-tasks-client-side";
+import { TASK_TABLE_COLUMN_LABELS } from "@/lib/task-table-columns";
 import {
-  TASK_TABLE_COLUMN_LABELS,
-  formatTaskTableDate,
-} from "@/lib/task-table-columns";
+  ORG_TASKS_COL_WIDTHS_KEY,
+  ORG_TASKS_DEFAULT_COL_WIDTHS,
+} from "@/lib/resizable-table-columns";
 import {
   AlertTriangle,
   Check,
@@ -766,17 +768,20 @@ export default function TasksBoardPage() {
     [tasksById, onTaken],
   );
 
+  // Visible list columns: key · title · status · priority · assignee · due.
+  // Project / Approver / PRs intentionally omitted from the default set (easy to restore).
   const listColumns: CollectionColumn[] = useMemo(
     () => [
       {
         id: "key",
         header: TASK_TABLE_COLUMN_LABELS.key,
-        className: "w-[110px]",
+        className: "w-[84px] sm:w-[100px] whitespace-nowrap overflow-hidden",
+        headerClassName: "w-[84px] sm:w-[100px]",
         sortValue: (item) => tasksById.get(Number(item.id))?.display_key ?? "",
         cell: (item) => {
           const task = tasksById.get(Number(item.id));
           return (
-            <span className="font-mono text-xs text-muted-foreground">
+            <span className="block truncate font-mono text-xs text-muted-foreground">
               {task?.display_key ?? "—"}
             </span>
           );
@@ -785,12 +790,15 @@ export default function TasksBoardPage() {
       {
         id: "title",
         header: TASK_TABLE_COLUMN_LABELS.title,
+        className: "max-w-0 w-full",
+        headerClassName: "w-full",
         sortValue: (item) => tasksById.get(Number(item.id))?.title ?? "",
         cell: (item) => {
           const task = tasksById.get(Number(item.id));
+          const title = task?.title ?? "—";
           return (
-            <span className="font-medium text-foreground">
-              {task?.title ?? "—"}
+            <span className="block truncate font-medium text-foreground" title={title}>
+              {title}
             </span>
           );
         },
@@ -798,7 +806,8 @@ export default function TasksBoardPage() {
       {
         id: "status",
         header: TASK_TABLE_COLUMN_LABELS.status,
-        className: "w-[220px]",
+        className: "w-[104px] sm:w-[140px] whitespace-nowrap overflow-hidden",
+        headerClassName: "w-[104px] sm:w-[140px]",
         sortValue: (item) => tasksById.get(Number(item.id))?.status ?? "",
         cell: (item) => {
           const task = tasksById.get(Number(item.id));
@@ -806,14 +815,17 @@ export default function TasksBoardPage() {
           const isUpdating = !!updatingTaskIds[task.id];
           const isPending = task.id < 0;
           return (
-            <div onClick={(e) => e.stopPropagation()}>
+            <div onClick={(e) => e.stopPropagation()} className="shrink-0">
               <select
                 value={task.status}
                 onChange={(event) =>
                   void handleInlineStatusChange(task, event.target.value)
                 }
                 disabled={isUpdating || isPending}
-                className={cn(listInlineSelectClassName, "w-[160px]")}
+                className={cn(
+                  listInlineSelectClassName,
+                  "w-[96px] sm:w-[120px] max-w-full text-xs",
+                )}
                 aria-label={`Status for ${task.display_key}`}
               >
                 {orderedStatuses.map((status) => (
@@ -827,120 +839,11 @@ export default function TasksBoardPage() {
         },
       },
       {
-        id: "project",
-        header: TASK_TABLE_COLUMN_LABELS.project,
-        sortValue: (item) =>
-          tasksById.get(Number(item.id))?.project_name ?? "",
-        cell: (item) => tasksById.get(Number(item.id))?.project_name ?? "—",
-      },
-      {
-        id: "assignee",
-        header: TASK_TABLE_COLUMN_LABELS.assignee,
-        sortValue: (item) =>
-          tasksById.get(Number(item.id))?.assignee_name ?? "",
-        className: "w-[230px]",
-        cell: (item) => {
-          const task = tasksById.get(Number(item.id));
-          if (!task) return "—";
-          const isUpdating = !!updatingTaskIds[task.id];
-          const isPending = task.id < 0;
-          const options = getAssigneeOptionsForTask(task);
-          return (
-            <div onClick={(e) => e.stopPropagation()}>
-              <select
-                value={
-                  task.assigned_employee_id != null
-                    ? String(task.assigned_employee_id)
-                    : "unassigned"
-                }
-                onChange={(event) =>
-                  void handleInlineAssigneeChange(task, event.target.value)
-                }
-                disabled={isUpdating || isPending}
-                className={cn(listInlineSelectClassName, "w-[170px]")}
-                aria-label={`Assignee for ${task.display_key}`}
-              >
-                <option value="unassigned">Unassigned</option>
-                {options.map((option) => (
-                  <option key={option.id} value={String(option.id)}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          );
-        },
-      },
-      {
-        id: "approver",
-        header: "Approver",
-        sortValue: (item) =>
-          tasksById.get(Number(item.id))?.approver_name ?? "",
-        className: "w-[230px]",
-        cell: (item) => {
-          const task = tasksById.get(Number(item.id));
-          if (!task) return "—";
-          const isUpdating = !!updatingTaskIds[task.id];
-          const isPending = task.id < 0;
-          const options = getApproverOptionsForTask(task);
-          return (
-            <div onClick={(e) => e.stopPropagation()}>
-              <select
-                value={
-                  task.approver_employee_id != null
-                    ? String(task.approver_employee_id)
-                    : "unassigned"
-                }
-                onChange={(event) =>
-                  void handleInlineApproverChange(task, event.target.value)
-                }
-                disabled={isUpdating || isPending}
-                className={cn(listInlineSelectClassName, "w-[170px]")}
-                aria-label={`Approver for ${task.display_key}`}
-              >
-                <option value="unassigned">Unassigned</option>
-                {options.map((option) => (
-                  <option key={option.id} value={String(option.id)}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          );
-        },
-      },
-      {
-        id: "deadline",
-        header: "Deadline",
-        className: "w-[190px]",
-        sortValue: (item) => tasksById.get(Number(item.id))?.end_date ?? "",
-        cell: (item) => {
-          const task = tasksById.get(Number(item.id));
-          if (!task) return "—";
-          const isUpdating = !!updatingTaskIds[task.id];
-          return (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="flex items-center gap-2"
-            >
-              <Input
-                type="date"
-                value={toDateInputValue(task.end_date)}
-                onChange={(e) =>
-                  void handleInlineDeadlineChange(task, e.target.value)
-                }
-                disabled={isUpdating}
-                className="h-6.5 w-[130px] px-2 py-0.5 text-xs border-border/40 bg-transparent shadow-none hover:bg-muted/40 hover:border-border/70"
-                aria-label={`Deadline for ${task.display_key}`}
-              />
-            </div>
-          );
-        },
-      },
-      {
         id: "priority",
         header: TASK_TABLE_COLUMN_LABELS.priority,
-        className: "w-[100px]",
+        className:
+          "hidden sm:table-cell w-[100px] whitespace-nowrap overflow-hidden",
+        headerClassName: "hidden sm:table-cell w-[100px]",
         sortValue: (item) => tasksById.get(Number(item.id))?.priority ?? "",
         cell: (item) => {
           const task = tasksById.get(Number(item.id));
@@ -948,14 +851,14 @@ export default function TasksBoardPage() {
           const isUpdating = !!updatingTaskIds[task.id];
           const isPending = task.id < 0;
           return (
-            <div onClick={(e) => e.stopPropagation()}>
+            <div onClick={(e) => e.stopPropagation()} className="shrink-0">
               <select
                 value={task.priority ?? "medium"}
                 onChange={(event) =>
                   void handleInlinePriorityChange(task, event.target.value)
                 }
                 disabled={isUpdating || isPending}
-                className={cn(listInlineSelectClassName, "w-[90px]")}
+                className={cn(listInlineSelectClassName, "w-[90px] text-xs")}
                 aria-label={`Priority for ${task.display_key}`}
               >
                 {TASK_PRIORITY_OPTIONS.map((priority) => (
@@ -969,36 +872,67 @@ export default function TasksBoardPage() {
         },
       },
       {
-        id: "prs",
-        header: TASK_TABLE_COLUMN_LABELS.prs,
-        className: "w-[90px]",
-        sortValue: (item) => tasksById.get(Number(item.id))?.pr_count ?? 0,
+        id: "assignee",
+        header: TASK_TABLE_COLUMN_LABELS.assignee,
+        className: "w-[44px] sm:w-[56px] whitespace-nowrap overflow-hidden",
+        headerClassName: "w-[44px] sm:w-[56px]",
+        sortValue: (item) =>
+          tasksById.get(Number(item.id))?.assignee_name ?? "",
         cell: (item) => {
           const task = tasksById.get(Number(item.id));
-          if (!task || task.pr_count === 0 || !task.latest_pr_state) {
-            return <span className="text-muted-foreground">—</span>;
-          }
-          const prMeta = PR_STATE_META[task.latest_pr_state];
+          if (!task) return "—";
+          const isUpdating = !!updatingTaskIds[task.id];
+          const isPending = task.id < 0;
+          const options = getAssigneeOptionsForTask(task);
           return (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
-                prMeta?.className,
-              )}
+            <TaskAssigneeAvatarSelect
+              value={
+                task.assigned_employee_id != null
+                  ? String(task.assigned_employee_id)
+                  : "unassigned"
+              }
+              options={options}
+              onChange={(value) => void handleInlineAssigneeChange(task, value)}
+              disabled={isUpdating || isPending}
+              ariaLabel={`Assignee for ${task.display_key}`}
+            />
+          );
+        },
+      },
+      {
+        id: "deadline",
+        header: "Deadline",
+        className:
+          "hidden sm:table-cell w-[130px] whitespace-nowrap overflow-hidden",
+        headerClassName: "hidden sm:table-cell w-[130px]",
+        sortValue: (item) => tasksById.get(Number(item.id))?.end_date ?? "",
+        cell: (item) => {
+          const task = tasksById.get(Number(item.id));
+          if (!task) return "—";
+          const isUpdating = !!updatingTaskIds[task.id];
+          return (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex shrink-0 items-center"
             >
-              {prMeta?.icon}
-              {task.pr_count > 1 ? task.pr_count : task.latest_pr_state}
-            </span>
+              <Input
+                type="date"
+                value={toDateInputValue(task.end_date)}
+                onChange={(e) =>
+                  void handleInlineDeadlineChange(task, e.target.value)
+                }
+                disabled={isUpdating}
+                className="h-7 w-[120px] shrink-0 px-2 py-0.5 text-xs border-border/40 bg-transparent shadow-none hover:bg-muted/40 hover:border-border/70"
+                aria-label={`Deadline for ${task.display_key}`}
+              />
+            </div>
           );
         },
       },
     ],
     [
-      employeeOptions,
       getAssigneeOptionsForTask,
-      getApproverOptionsForTask,
       handleInlineAssigneeChange,
-      handleInlineApproverChange,
       handleInlineDeadlineChange,
       handleInlinePriorityChange,
       handleInlineStatusChange,
@@ -1163,11 +1097,13 @@ export default function TasksBoardPage() {
           hasData={() => hasInlineTaskDraft(inlineTitle)}
           onDismiss={resetInlineAdd}
           onCommit={handleInlineAddCommit}
-          className={inlineAddRowClassName}
+          className={cn(inlineAddRowClassName, "h-11")}
         >
-          {selectionEnabled && <TableCell className="w-[50px]" />}
-          <TableCell className="w-[110px]" />
-          <TableCell>
+          {selectionEnabled && (
+            <TableCell className="w-[40px] sm:w-[50px] py-0" />
+          )}
+          <TableCell className="w-[84px] sm:w-[100px] py-0" />
+          <TableCell className="max-w-0 w-full py-0">
             <TaskListInlineTitleInput
               value={inlineTitle}
               onChange={setInlineTitle}
@@ -1176,92 +1112,12 @@ export default function TasksBoardPage() {
               autoFocus
             />
           </TableCell>
-          <TableCell className="w-[220px]">
+          <TableCell className="w-[104px] sm:w-[140px] py-0 whitespace-nowrap">
             <span className="text-xs capitalize text-muted-foreground">
               {defaultStatus.replace(/_/g, " ")}
             </span>
           </TableCell>
-          <TableCell>
-            <Select
-              value={inlineProject || defaultInlineProjectId}
-              onValueChange={(val) => {
-                setInlineProject(val);
-                const proj = projects.find((p) => String(p.id) === val);
-                if (proj?.project_manager_employee_id != null) {
-                  setInlineApprover(String(proj.project_manager_employee_id));
-                }
-              }}
-              disabled={projects.length === 0}
-            >
-              <SelectTrigger
-                className={cn(inlineTaskFieldClassName, "w-full max-w-[180px]")}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <SelectValue placeholder="Project" />
-              </SelectTrigger>
-              <SelectContent>
-                {projects.map((project) => (
-                  <SelectItem key={project.id} value={String(project.id)}>
-                    {project.project_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="w-[230px]">
-            <Select
-              value={inlineAssignee}
-              onValueChange={setInlineAssignee}
-            >
-              <SelectTrigger
-                className={cn(inlineTaskFieldClassName, "w-[170px]")}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <SelectValue placeholder="Unassigned" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                {employees.map((employee) => (
-                  <SelectItem key={employee.id} value={String(employee.id)}>
-                    {employee.first_name} {employee.last_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="w-[230px]">
-            <Select
-              value={inlineApprover}
-              onValueChange={setInlineApprover}
-            >
-              <SelectTrigger
-                className={cn(inlineTaskFieldClassName, "w-[170px]")}
-                onClick={(event) => event.stopPropagation()}
-                aria-label="New task approver"
-              >
-                <SelectValue placeholder="Unassigned" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                {employees.map((employee) => (
-                  <SelectItem key={employee.id} value={String(employee.id)}>
-                    {employee.first_name} {employee.last_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="w-[190px]">
-            <Input
-              type="date"
-              value={inlineDeadline}
-              onChange={(event) => setInlineDeadline(event.target.value)}
-              className={cn(inlineTaskFieldClassName, "w-[130px]")}
-              onClick={(event) => event.stopPropagation()}
-              aria-label="New task deadline"
-            />
-          </TableCell>
-          <TableCell className="w-[100px]">
+          <TableCell className="hidden sm:table-cell w-[100px] py-0">
             <Select value={inlinePriority} onValueChange={setInlinePriority}>
               <SelectTrigger
                 className={cn(inlineTaskFieldClassName, "w-[90px] capitalize")}
@@ -1282,7 +1138,38 @@ export default function TasksBoardPage() {
               </SelectContent>
             </Select>
           </TableCell>
-          <TableCell className="w-[90px]" />
+          <TableCell className="w-[44px] sm:w-[56px] py-0">
+            <Select
+              value={inlineAssignee}
+              onValueChange={setInlineAssignee}
+            >
+              <SelectTrigger
+                className={cn(inlineTaskFieldClassName, "h-7 w-7 p-0 justify-center")}
+                onClick={(event) => event.stopPropagation()}
+                aria-label="New task assignee"
+              >
+                <SelectValue placeholder="—" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                {employees.map((employee) => (
+                  <SelectItem key={employee.id} value={String(employee.id)}>
+                    {employee.first_name} {employee.last_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </TableCell>
+          <TableCell className="hidden sm:table-cell w-[130px] py-0">
+            <Input
+              type="date"
+              value={inlineDeadline}
+              onChange={(event) => setInlineDeadline(event.target.value)}
+              className={cn(inlineTaskFieldClassName, "w-[120px]")}
+              onClick={(event) => event.stopPropagation()}
+              aria-label="New task deadline"
+            />
+          </TableCell>
         </TaskListInlineAddRow>
       );
     },
@@ -1390,6 +1277,11 @@ export default function TasksBoardPage() {
           emptyMessage={emptyMessage}
           loadingMessage="Loading tasks…"
           renderHeaderRow={renderInlineAddRow}
+          compactRows
+          resizableColumns
+          columnWidthStorageKey={ORG_TASKS_COL_WIDTHS_KEY}
+          defaultColumnWidths={ORG_TASKS_DEFAULT_COL_WIDTHS}
+          titleColumnId="title"
         />
       );
     }
