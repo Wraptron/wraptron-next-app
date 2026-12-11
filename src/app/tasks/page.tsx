@@ -789,20 +789,21 @@ export default function TasksBoardPage() {
     [tasksById, onTaken],
   );
 
-  // Visible list columns: key · title · status · priority · assignee · due.
-  // Project / Approver / PRs intentionally omitted from the default set (easy to restore).
+  // Visible list columns: key · title · status · priority · assignee · approver · due.
+  // Project / PRs stay omitted from the default set.
   const listColumns: CollectionColumn[] = useMemo(
     () => [
       {
         id: "key",
         header: TASK_TABLE_COLUMN_LABELS.key,
-        className: "w-[84px] sm:w-[100px] whitespace-nowrap overflow-hidden",
-        headerClassName: "w-[84px] sm:w-[100px]",
+        className:
+          "w-[100px] whitespace-nowrap overflow-hidden !pl-2",
+        headerClassName: "w-[100px] !pl-2",
         sortValue: (item) => tasksById.get(Number(item.id))?.display_key ?? "",
         cell: (item) => {
           const task = tasksById.get(Number(item.id));
           return (
-            <span className="block truncate font-mono text-xs text-muted-foreground">
+            <span className="block whitespace-nowrap font-mono text-xs text-muted-foreground">
               {task?.display_key ?? "—"}
             </span>
           );
@@ -899,8 +900,8 @@ export default function TasksBoardPage() {
       {
         id: "assignee",
         header: TASK_TABLE_COLUMN_LABELS.assignee,
-        className: "w-[44px] sm:w-[56px] whitespace-nowrap overflow-hidden",
-        headerClassName: "w-[44px] sm:w-[56px]",
+        className: "w-[96px] whitespace-nowrap overflow-hidden !px-1",
+        headerClassName: "w-[96px] !px-1",
         sortValue: (item) =>
           tasksById.get(Number(item.id))?.assignee_name ?? "",
         cell: (item) => {
@@ -920,6 +921,35 @@ export default function TasksBoardPage() {
               onChange={(value) => void handleInlineAssigneeChange(task, value)}
               disabled={isUpdating || isPending}
               ariaLabel={`Assignee for ${task.display_key}`}
+            />
+          );
+        },
+      },
+      {
+        id: "approver",
+        header: TASK_TABLE_COLUMN_LABELS.approver,
+        className:
+          "hidden sm:table-cell w-[96px] whitespace-nowrap overflow-hidden !px-1",
+        headerClassName: "hidden sm:table-cell w-[96px] !px-1",
+        sortValue: (item) =>
+          tasksById.get(Number(item.id))?.approver_name ?? "",
+        cell: (item) => {
+          const task = tasksById.get(Number(item.id));
+          if (!task) return "—";
+          const isUpdating = !!updatingTaskIds[task.id];
+          const isPending = task.id < 0;
+          const options = getApproverOptionsForTask(task);
+          return (
+            <TaskAssigneeAvatarSelect
+              value={
+                task.approver_employee_id != null
+                  ? String(task.approver_employee_id)
+                  : "unassigned"
+              }
+              options={options}
+              onChange={(value) => void handleInlineApproverChange(task, value)}
+              disabled={isUpdating || isPending}
+              ariaLabel={`Approver for ${task.display_key}`}
             />
           );
         },
@@ -956,7 +986,9 @@ export default function TasksBoardPage() {
       },
     ],
     [
+      getApproverOptionsForTask,
       getAssigneeOptionsForTask,
+      handleInlineApproverChange,
       handleInlineAssigneeChange,
       handleInlineDeadlineChange,
       handleInlinePriorityChange,
@@ -1126,9 +1158,9 @@ export default function TasksBoardPage() {
           className={cn(inlineAddRowClassName, "h-11")}
         >
           {selectionEnabled && (
-            <TableCell className="w-[40px] sm:w-[50px] py-0" />
+            <TableCell className="w-10 !px-2 py-0" />
           )}
-          <TableCell className="w-[84px] sm:w-[100px] py-0" />
+          <TableCell className="w-[100px] !pl-2 py-0" />
           <TableCell className="max-w-0 w-full py-0">
             <TaskListInlineTitleInput
               value={inlineTitle}
@@ -1164,7 +1196,7 @@ export default function TasksBoardPage() {
               </SelectContent>
             </Select>
           </TableCell>
-          <TableCell className="w-[44px] sm:w-[56px] py-0">
+          <TableCell className="w-[96px] !px-1 py-0">
             <Select
               value={inlineAssignee}
               onValueChange={setInlineAssignee}
@@ -1173,6 +1205,25 @@ export default function TasksBoardPage() {
                 className={cn(inlineTaskFieldClassName, "h-7 w-7 p-0 justify-center")}
                 onClick={(event) => event.stopPropagation()}
                 aria-label="New task assignee"
+              >
+                <SelectValue placeholder="—" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                {employees.map((employee) => (
+                  <SelectItem key={employee.id} value={String(employee.id)}>
+                    {employee.first_name} {employee.last_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </TableCell>
+          <TableCell className="hidden sm:table-cell w-[96px] !px-1 py-0">
+            <Select value={inlineApprover} onValueChange={setInlineApprover}>
+              <SelectTrigger
+                className={cn(inlineTaskFieldClassName, "h-7 w-7 p-0 justify-center")}
+                onClick={(event) => event.stopPropagation()}
+                aria-label="New task approver"
               >
                 <SelectValue placeholder="—" />
               </SelectTrigger>

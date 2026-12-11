@@ -111,6 +111,7 @@ import {
   PROJECT_TASKS_COL_WIDTHS_KEY,
   PROJECT_TASKS_DEFAULT_COL_WIDTHS,
   SELECTION_COLUMN_ID,
+  useIsBelowSm,
   useResizableTableColumns,
 } from "@/lib/resizable-table-columns";
 import { usePageTitle } from "@/contexts/page-title-context";
@@ -1494,8 +1495,7 @@ function TaskListView({
     {},
   );
 
-  // Visible list columns: key · title · status · priority · assignee · due.
-  // Approver omitted from the default set (easy to restore).
+  // Visible list columns: key · title · status · priority · assignee · approver · due.
   const [columns, setColumns] = useState<
     {
       id: string;
@@ -1509,7 +1509,7 @@ function TaskListView({
     {
       id: "key",
       label: TASK_TABLE_COLUMN_LABELS.key,
-      width: "w-[84px] sm:w-[100px]",
+      width: "w-[100px] !pl-2",
       cellClassName: "whitespace-nowrap overflow-hidden",
     },
     {
@@ -1533,8 +1533,15 @@ function TaskListView({
     {
       id: "assignee",
       label: TASK_TABLE_COLUMN_LABELS.assignee,
-      width: "w-[44px] sm:w-[56px]",
+      width: "w-[96px] !px-1",
       cellClassName: "whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "approver",
+      label: TASK_TABLE_COLUMN_LABELS.approver,
+      width: "w-[96px] !px-1",
+      headerClassName: "hidden sm:table-cell",
+      cellClassName: "hidden sm:table-cell whitespace-nowrap overflow-hidden",
     },
     {
       id: "end_date",
@@ -1549,6 +1556,7 @@ function TaskListView({
   const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const belowSm = useIsBelowSm();
   const {
     widths: columnWidths,
     setColumnWidth,
@@ -2035,7 +2043,7 @@ function TaskListView({
     switch (columnId) {
       case "key":
         return (
-          <span className="block truncate font-mono text-xs text-muted-foreground">
+          <span className="block whitespace-nowrap font-mono text-xs text-muted-foreground">
             {getTaskKey(task)}
           </span>
         );
@@ -2105,6 +2113,37 @@ function TaskListView({
           />
         );
       }
+      case "approver": {
+        const options = employees.map((employee) => ({
+          id: employee.id,
+          label: formatEmployeeName(employee),
+        }));
+        if (
+          task.approver_employee_id != null &&
+          !options.some((option) => option.id === task.approver_employee_id)
+        ) {
+          const known = employeesById.get(task.approver_employee_id);
+          options.unshift({
+            id: task.approver_employee_id,
+            label: known
+              ? formatEmployeeName(known)
+              : `Employee #${task.approver_employee_id}`,
+          });
+        }
+        return (
+          <TaskAssigneeAvatarSelect
+            value={
+              task.approver_employee_id != null
+                ? String(task.approver_employee_id)
+                : "unassigned"
+            }
+            options={options}
+            onChange={(value) => void handleInlineApproverChange(task, value)}
+            disabled={!!updatingTaskIds[task.id] || task.id < 0}
+            ariaLabel={`Approver for ${task.title}`}
+          />
+        );
+      }
       case "end_date":
         return (
           <span className="block truncate text-sm text-muted-foreground">
@@ -2164,7 +2203,7 @@ function TaskListView({
         onCommit={handleInlineAddCommit}
         className={cn(inlineAddRowClassName, "h-11")}
       >
-        <TableCell className="w-[40px] sm:w-[50px] py-0" />
+        <TableCell className="w-10 !px-2 py-0" />
         {columns.map((column) => (
           <TableCell
             key={`add-${column.id}`}
@@ -2200,6 +2239,27 @@ function TaskListView({
                   )}
                   onClick={(event) => event.stopPropagation()}
                   aria-label="New task assignee"
+                >
+                  <SelectValue placeholder="—" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unassigned">Unassigned</SelectItem>
+                  {employees.map((employee) => (
+                    <SelectItem key={employee.id} value={String(employee.id)}>
+                      {formatEmployeeName(employee)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : column.id === "approver" ? (
+              <Select value={inlineApprover} onValueChange={setInlineApprover}>
+                <SelectTrigger
+                  className={cn(
+                    inlineTaskFieldClassName,
+                    "h-7 w-7 justify-center p-0",
+                  )}
+                  onClick={(event) => event.stopPropagation()}
+                  aria-label="New task approver"
                 >
                   <SelectValue placeholder="—" />
                 </SelectTrigger>
@@ -2299,8 +2359,11 @@ function TaskListView({
         <CardContent className="p-0">
           <Table
             className="table-fixed"
-            style={tableWidthStyle ? { width: tableWidthStyle } : undefined}
+            style={
+              tableWidthStyle && !belowSm ? { width: tableWidthStyle } : undefined
+            }
           >
+            {belowSm ? null : (
             <colgroup>
               <col
                 style={{
@@ -2322,9 +2385,10 @@ function TaskListView({
                 );
               })}
             </colgroup>
+            )}
             <TableHeader>
               <TableRow className="h-11">
-                <TableHead className="relative w-[40px] sm:w-[50px] py-0">
+                <TableHead className="relative w-10 !px-2 py-0">
                   <Checkbox
                     checked={headerChecked}
                     onCheckedChange={toggleSelectAll}
@@ -2395,7 +2459,7 @@ function TaskListView({
               </TableRow>
               {showFilters && (
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableHead className="w-[40px] sm:w-[50px] p-2"></TableHead>
+                  <TableHead className="w-10 p-2"></TableHead>
                   {columns.map((column) => (
                     <TableHead
                       key={`${column.id}-filter`}
@@ -2436,7 +2500,7 @@ function TaskListView({
                     )}
                   >
                     <TableCell
-                      className="w-[40px] sm:w-[50px] py-0"
+                      className="w-10 !px-2 py-0"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Checkbox
