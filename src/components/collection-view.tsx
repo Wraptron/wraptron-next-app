@@ -177,6 +177,11 @@ interface CollectionViewProps {
   columnWidthStorageKey?: string;
   defaultColumnWidths?: ColumnWidthMap;
   titleColumnId?: string;
+  /**
+   * When set and the user has not chosen a column sort, show this column's
+   * sort indicator (desc) to reflect the server/default order.
+   */
+  defaultSortColumnId?: string;
 }
 
 function buildDefaultColumns(
@@ -266,6 +271,7 @@ export function CollectionView({
   columnWidthStorageKey,
   defaultColumnWidths,
   titleColumnId = "title",
+  defaultSortColumnId,
 }: CollectionViewProps) {
   const columns = columnsProp ?? buildDefaultColumns(items, columnLabels);
   const resolvedPrimaryColumnId = primaryColumnId ?? columns[0]?.id;
@@ -313,10 +319,11 @@ export function CollectionView({
 
     setSortConfig((current) => {
       if (current?.columnId === column.id) {
-        return {
-          columnId: column.id,
-          direction: current.direction === "asc" ? "desc" : "asc",
-        };
+        // asc → desc → clear back to server/default order
+        if (current.direction === "asc") {
+          return { columnId: column.id, direction: "desc" };
+        }
+        return null;
       }
       return { columnId: column.id, direction: "asc" };
     });
@@ -492,7 +499,17 @@ export function CollectionView({
             )}
             {columns.map((column) => {
               const sortable = isColumnSortable(column);
-              const isActive = sortConfig?.columnId === column.id;
+              const isUserSorted = sortConfig?.columnId === column.id;
+              const isDefaultSorted =
+                !sortConfig &&
+                !!defaultSortColumnId &&
+                column.id === defaultSortColumnId;
+              const isActive = isUserSorted || isDefaultSorted;
+              const activeDirection: SortDirection | null = isUserSorted
+                ? sortConfig.direction
+                : isDefaultSorted
+                  ? "desc"
+                  : null;
               const isRightAligned =
                 column.headerClassName?.includes("text-right");
 
@@ -509,8 +526,8 @@ export function CollectionView({
                   )}
                   onClick={sortable ? () => handleSort(column) : undefined}
                   aria-sort={
-                    sortable && isActive
-                      ? sortConfig.direction === "asc"
+                    sortable && activeDirection
+                      ? activeDirection === "asc"
                         ? "ascending"
                         : "descending"
                       : undefined
@@ -535,8 +552,8 @@ export function CollectionView({
                       {column.header}
                     </span>
                     {sortable &&
-                      (isActive ? (
-                        sortConfig.direction === "asc" ? (
+                      (isActive && activeDirection ? (
+                        activeDirection === "asc" ? (
                           <ArrowUp className="h-3 w-3 shrink-0" />
                         ) : (
                           <ArrowDown className="h-3 w-3 shrink-0" />

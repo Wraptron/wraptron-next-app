@@ -85,6 +85,11 @@ import {
   ORG_TASKS_DEFAULT_COL_WIDTHS,
 } from "@/lib/resizable-table-columns";
 import {
+  buildStatusMetaByName,
+  compareTasksByDefaultOrder,
+  statusWorkflowSortKey,
+} from "@/lib/task-list-order";
+import {
   AlertTriangle,
   Check,
   Copy,
@@ -605,6 +610,14 @@ export default function TasksBoardPage() {
     [employeeOptions],
   );
 
+  const reorderTasks = useCallback(
+    (list: BoardTask[]) => {
+      const meta = buildStatusMetaByName(statuses);
+      return [...list].sort((a, b) => compareTasksByDefaultOrder(a, b, meta));
+    },
+    [statuses],
+  );
+
   const patchTask = useCallback(
     async (
       task: BoardTask,
@@ -633,19 +646,27 @@ export default function TasksBoardPage() {
       const previous = task;
       setUpdatingTaskIds((prev) => ({ ...prev, [task.id]: true }));
       setTasks((prev) =>
-        prev.map((current) =>
-          current.id === task.id ? { ...current, ...changes } : current,
+        reorderTasks(
+          prev.map((current) =>
+            current.id === task.id ? { ...current, ...changes } : current,
+          ),
         ),
       );
       try {
         const updated = await tasksApi.update(task.id, payload);
         void mutateResource("/api/tasks");
         setTasks((prev) =>
-          prev.map((current) => (current.id === task.id ? updated : current)),
+          reorderTasks(
+            prev.map((current) => (current.id === task.id ? updated : current)),
+          ),
         );
       } catch (err) {
         setTasks((prev) =>
-          prev.map((current) => (current.id === previous.id ? previous : current)),
+          reorderTasks(
+            prev.map((current) =>
+              current.id === previous.id ? previous : current,
+            ),
+          ),
         );
         setNotice(err instanceof Error ? err.message : errorMessage);
       } finally {
@@ -656,7 +677,7 @@ export default function TasksBoardPage() {
         });
       }
     },
-    [],
+    [reorderTasks],
   );
 
   const handleInlineStatusChange = useCallback(
@@ -808,7 +829,11 @@ export default function TasksBoardPage() {
         header: TASK_TABLE_COLUMN_LABELS.status,
         className: "w-[104px] sm:w-[140px] whitespace-nowrap overflow-hidden",
         headerClassName: "w-[104px] sm:w-[140px]",
-        sortValue: (item) => tasksById.get(Number(item.id))?.status ?? "",
+        sortValue: (item) => {
+          const task = tasksById.get(Number(item.id));
+          if (!task) return Number.MAX_SAFE_INTEGER;
+          return statusWorkflowSortKey(task.status, statusByName);
+        },
         cell: (item) => {
           const task = tasksById.get(Number(item.id));
           if (!task) return "—";
@@ -937,6 +962,7 @@ export default function TasksBoardPage() {
       handleInlinePriorityChange,
       handleInlineStatusChange,
       orderedStatuses,
+      statusByName,
       tasksById,
       updatingTaskIds,
     ],
@@ -1282,6 +1308,7 @@ export default function TasksBoardPage() {
           columnWidthStorageKey={ORG_TASKS_COL_WIDTHS_KEY}
           defaultColumnWidths={ORG_TASKS_DEFAULT_COL_WIDTHS}
           titleColumnId="title"
+          defaultSortColumnId="status"
         />
       );
     }
