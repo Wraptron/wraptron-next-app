@@ -9,14 +9,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  Download,
-  Eye,
-  EyeOff,
-  Loader2,
-  Maximize2,
-  Save,
-} from "lucide-react";
+import { Download, Loader2, Save } from "lucide-react";
 import {
   ApiError,
   getApiErrorMessage,
@@ -39,29 +32,16 @@ import {
   downloadRequirementsPdf,
   requirementsPdfDocumentTitle,
 } from "@/lib/requirements-print";
-import {
-  persistViewMode,
-  readPersistedViewMode,
-  togglePreviewMode,
-  type RequirementsPersistedViewMode,
-  type RequirementsViewMode,
-} from "@/lib/requirements-view-mode";
 import { useOrganization } from "@/contexts/organization-context";
 import { buildNavAccess, hasPermission } from "@/lib/nav-access";
-import { cn } from "@/lib/utils";
-import { MarkdownEditor } from "./markdown-editor";
-import { MarkdownPreview } from "./markdown-preview";
+import { RequirementsDocument } from "./requirements-document";
 import { SaveStatus } from "./save-status";
 import { ConflictDialog } from "./conflict-dialog";
-import { PreviewFullscreen } from "./preview-fullscreen";
 
 type RequirementsTabProps = {
   projectId: number;
   projectName: string;
 };
-
-const EDITOR_SHELL =
-  "flex min-h-[360px] h-[calc(100vh-14rem)] flex-col overflow-hidden";
 
 function toSnapshot(doc: RequirementDoc): RequirementDocSnapshot {
   return {
@@ -80,18 +60,6 @@ function isConflictPayload(
   return !!d.current && typeof d.current.version === "number";
 }
 
-function useIsMobile(breakpointPx = 768) {
-  const [mobile, setMobile] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia(`(max-width: ${breakpointPx - 1}px)`);
-    const apply = () => setMobile(mq.matches);
-    apply();
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
-  }, [breakpointPx]);
-  return mobile;
-}
-
 export function RequirementsTab({
   projectId,
   projectName,
@@ -103,11 +71,11 @@ export function RequirementsTab({
   });
   const canEdit =
     navAccess.isOwner || hasPermission(navAccess.permissions, "projects.update");
-  const isMobile = useIsMobile();
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [markdown, setMarkdown] = useState("");
+  const [documentKey, setDocumentKey] = useState(0);
   const [status, setStatus] = useState<RequirementsSaveStatus>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [sizeError, setSizeError] = useState<string | null>(null);
@@ -120,35 +88,8 @@ export function RequirementsTab({
   const [saveBusy, setSaveBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
 
-  const [layoutMode, setLayoutMode] = useState<RequirementsPersistedViewMode>(
-    "edit",
-  );
-  const [previewFull, setPreviewFull] = useState(false);
-  const [splitRatio, setSplitRatio] = useState(0.5);
-  const draggingRef = useRef(false);
-  const splitContainerRef = useRef<HTMLDivElement>(null);
-  const expandBtnRef = useRef<HTMLButtonElement>(null);
-
   const queueRef = useRef<RequirementsAutosaveQueue | null>(null);
   const loadGenRef = useRef(0);
-
-  useEffect(() => {
-    setLayoutMode(readPersistedViewMode(window.localStorage));
-  }, []);
-
-  const setViewMode = useCallback((mode: RequirementsViewMode) => {
-    if (mode === "preview-full") {
-      setPreviewFull(true);
-      return;
-    }
-    setPreviewFull(false);
-    setLayoutMode(mode);
-    persistViewMode(mode, window.localStorage);
-  }, []);
-
-  const viewMode: RequirementsViewMode = previewFull
-    ? "preview-full"
-    : layoutMode;
 
   const saveFn = useCallback(
     async (body: string, baseVersion: number) => {
@@ -188,6 +129,7 @@ export function RequirementsTab({
 
       const snapshot = toSnapshot(doc);
       setMarkdown(snapshot.markdown);
+      setDocumentKey((k) => k + 1);
       setStatus("saved");
       setSaveError(null);
       setSizeError(null);
@@ -257,24 +199,6 @@ export function RequirementsTab({
       document.removeEventListener("visibilitychange", onVisibility);
   }, [canEdit]);
 
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (!draggingRef.current || !splitContainerRef.current) return;
-      const rect = splitContainerRef.current.getBoundingClientRect();
-      const next = (e.clientX - rect.left) / rect.width;
-      setSplitRatio(Math.min(0.75, Math.max(0.25, next)));
-    };
-    const onUp = () => {
-      draggingRef.current = false;
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, []);
-
   const onMarkdownChange = (next: string) => {
     setMarkdown(next);
     setNotice(null);
@@ -289,12 +213,17 @@ export function RequirementsTab({
     queueRef.current?.setDraft(next);
   };
 
-  const handleLoadTheirs = () => {
-    if (!conflictCurrent || !queueRef.current) return;
-    setMarkdown(conflictCurrent.markdown);
-    queueRef.current.adoptServerDoc(conflictCurrent, true);
+  const adoptServerDoc = (snapshot: RequirementDocSnapshot) => {
+    setMarkdown(snapshot.markdown);
+    setDocumentKey((k) => k + 1);
+    queueRef.current?.adoptServerDoc(snapshot, true);
     setConflictOpen(false);
     setConflictCurrent(null);
+  };
+
+  const handleLoadTheirs = () => {
+    if (!conflictCurrent || !queueRef.current) return;
+    adoptServerDoc(conflictCurrent);
     setNotice(null);
   };
 
@@ -305,13 +234,10 @@ export function RequirementsTab({
       setNotice("Your draft was copied to the clipboard.");
     } catch {
       setNotice(
-        "Could not copy to clipboard. Your draft is still shown below the dialog until you load theirs.",
+        "Could not copy to clipboard. Your draft is still available until you load theirs.",
       );
     }
-    setMarkdown(conflictCurrent.markdown);
-    queueRef.current.adoptServerDoc(conflictCurrent, true);
-    setConflictOpen(false);
-    setConflictCurrent(null);
+    adoptServerDoc(conflictCurrent);
   };
 
   const handleConflictCancel = () => {
@@ -331,9 +257,11 @@ export function RequirementsTab({
       "Retry saving your draft? This overwrites the server copy using their latest version number as the base.",
     );
     if (!ok) return;
-    setMarkdown(localConflictDraft || markdown);
+    const draft = localConflictDraft || markdown;
+    setMarkdown(draft);
+    setDocumentKey((k) => k + 1);
     queueRef.current.resumeAfterConflictWithLocalDraft(conflictCurrent.version);
-    queueRef.current.setDraft(localConflictDraft || markdown);
+    queueRef.current.setDraft(draft);
     void queueRef.current.flush();
     setNotice(null);
   };
@@ -394,7 +322,6 @@ export function RequirementsTab({
         const ok = await queueRef.current?.flush();
         if (ok === false) {
           if (queueRef.current?.hasUnsavedChanges()) {
-            // Conflict or error — existing status / dialog handles it.
             return;
           }
         }
@@ -417,13 +344,6 @@ export function RequirementsTab({
       setPdfBusy(false);
     }
   }, [canEdit, markdown, pdfBusy, projectName, sizeError, status]);
-
-  const previewOpen = layoutMode === "split";
-  const showEditor =
-    canEdit && (isMobile ? layoutMode === "edit" : true);
-  const showSplitPreview =
-    canEdit && !isMobile && layoutMode === "split";
-  const showMobilePreview = canEdit && isMobile && layoutMode === "split";
 
   if (loading) {
     return (
@@ -466,29 +386,29 @@ export function RequirementsTab({
     <p className="text-sm text-muted-foreground">View only</p>
   );
 
-  const toolbar = (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="space-y-1">
-        {saveStatusNode}
-        {notice && (
-          <p className="text-sm text-muted-foreground" role="status">
-            {notice}
-          </p>
-        )}
-        {sizeError && (
-          <p className="text-sm text-red-600" role="alert">
-            {sizeError}
-          </p>
-        )}
-        {exportError && (
-          <p className="text-sm text-red-600" role="alert">
-            {exportError}
-          </p>
-        )}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {canEdit && (
-          <>
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          {saveStatusNode}
+          {notice && (
+            <p className="text-sm text-muted-foreground" role="status">
+              {notice}
+            </p>
+          )}
+          {sizeError && (
+            <p className="text-sm text-red-600" role="alert">
+              {sizeError}
+            </p>
+          )}
+          {exportError && (
+            <p className="text-sm text-red-600" role="alert">
+              {exportError}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canEdit && (
             <Button
               type="button"
               variant="outline"
@@ -511,195 +431,40 @@ export function RequirementsTab({
               )}
               Save
             </Button>
-            <Button
-              type="button"
-              variant={previewOpen ? "secondary" : "outline"}
-              size="sm"
-              aria-label={previewOpen ? "Hide preview" : "Show preview"}
-              aria-pressed={previewOpen}
-              onClick={() => setViewMode(togglePreviewMode(viewMode))}
-            >
-              {previewOpen ? (
-                <EyeOff className="h-4 w-4 mr-2" />
-              ) : (
-                <Eye className="h-4 w-4 mr-2" />
-              )}
-              {previewOpen ? "Hide preview" : "Preview"}
-            </Button>
-          </>
-        )}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-label="Download PDF"
-                disabled={
-                  pdfBusy || !canExportRequirementsPdf(markdown)
-                }
-                onClick={() => void handleDownloadPdf()}
-              >
-                {pdfBusy ? (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4 mr-2" />
-                )}
-                Download PDF
-              </Button>
-            </span>
-          </TooltipTrigger>
-          {!canExportRequirementsPdf(markdown) ? (
-            <TooltipContent>Nothing to export</TooltipContent>
-          ) : null}
-        </Tooltip>
-      </div>
-    </div>
-  );
-
-  const previewPane = (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-card">
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2 shrink-0">
-        <h2
-          id="requirements-preview-label"
-          className="text-sm font-medium text-muted-foreground"
-        >
-          Preview
-        </h2>
-        {!isMobile && (
-          <Button
-            ref={expandBtnRef}
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            aria-label="Expand preview"
-            onClick={() => setViewMode("preview-full")}
-          >
-            <Maximize2 className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto p-4">
-        <MarkdownPreview
-          markdown={markdown}
-          labelledBy="requirements-preview-label"
-          debounceMs={150}
-        />
-      </div>
-    </div>
-  );
-
-  return (
-    <div className="space-y-4">
-      {toolbar}
-
-      {!canEdit ? (
-        <div className={cn(EDITOR_SHELL, "rounded-md border bg-card")}>
-          <div className="flex items-center justify-between gap-2 border-b px-3 py-2 shrink-0">
-            <h2
-              id="requirements-readonly-preview-label"
-              className="text-sm font-medium text-muted-foreground"
-            >
-              Preview
-            </h2>
-            {!isMobile && (
-              <Button
-                ref={expandBtnRef}
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                aria-label="Expand preview"
-                onClick={() => setViewMode("preview-full")}
-              >
-                <Maximize2 className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
-          <div className="min-h-0 flex-1 overflow-auto p-4">
-            <MarkdownPreview
-              markdown={markdown}
-              labelledBy="requirements-readonly-preview-label"
-              debounceMs={150}
-            />
-          </div>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label="Download PDF"
+                  disabled={pdfBusy || !canExportRequirementsPdf(markdown)}
+                  onClick={() => void handleDownloadPdf()}
+                >
+                  {pdfBusy ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4 mr-2" />
+                  )}
+                  Download PDF
+                </Button>
+              </span>
+            </TooltipTrigger>
+            {!canExportRequirementsPdf(markdown) ? (
+              <TooltipContent>Nothing to export</TooltipContent>
+            ) : null}
+          </Tooltip>
         </div>
-      ) : (
-        <div
-          ref={splitContainerRef}
-          className={cn(
-            EDITOR_SHELL,
-            showSplitPreview ? "flex flex-row gap-0" : "flex flex-col",
-          )}
-        >
-          {/* Keep editor mounted (hidden when mobile preview-only) to preserve undo/cursor. */}
-          <div
-            className={cn(
-              "min-h-0 overflow-hidden rounded-md border bg-card",
-              showSplitPreview ? "h-full" : "h-full w-full",
-              showMobilePreview && "hidden",
-              !showEditor && !showSplitPreview && "hidden",
-            )}
-            style={
-              showSplitPreview
-                ? { width: `${splitRatio * 100}%` }
-                : undefined
-            }
-          >
-            <div className="h-full p-2">
-              <MarkdownEditor
-                value={markdown}
-                onChange={onMarkdownChange}
-                height="100%"
-              />
-            </div>
-          </div>
+      </div>
 
-          {showSplitPreview && (
-            <>
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize editor and preview"
-                className="w-1.5 shrink-0 cursor-col-resize bg-border hover:bg-muted-foreground/40"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  draggingRef.current = true;
-                }}
-              />
-              <div
-                className="min-h-0 h-full overflow-hidden"
-                style={{ width: `${(1 - splitRatio) * 100}%` }}
-              >
-                {previewPane}
-              </div>
-            </>
-          )}
-
-          {showMobilePreview && (
-            <div className="h-full w-full min-h-0">{previewPane}</div>
-          )}
-        </div>
-      )}
-
-      <PreviewFullscreen
-        open={previewFull && !isMobile}
-        markdown={markdown}
-        onClose={() => setPreviewFull(false)}
-        saveStatus={status}
-        saveError={sizeError || saveError}
-        showSaveStatus={canEdit}
-        returnFocusRef={expandBtnRef}
-        onRetry={() => {
-          if (sizeError) return;
-          if (status === "conflict") {
-            handleConflictRetry();
-            return;
-          }
-          void queueRef.current?.retry();
-        }}
+      <RequirementsDocument
+        projectName={projectName}
+        documentKey={documentKey}
+        initialMarkdown={markdown}
+        editable={canEdit}
+        onChange={onMarkdownChange}
       />
 
       <ConflictDialog

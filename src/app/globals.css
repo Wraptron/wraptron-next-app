@@ -210,3 +210,12 @@
     padding-left: 0 !important;
   }
 }
+
+/* Notion-like Requirements page: flush BlockNote into the reading column */
+.requirements-block-editor .bn-editor {
+  padding-inline: 0;
+  background: transparent;
+}
+.requirements-block-editor .bn-container {
+  background: transparent;
+}

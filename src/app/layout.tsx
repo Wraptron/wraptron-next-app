@@ -32,6 +32,8 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // BlockNote mobile toolbar positioning above the on-screen keyboard
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({
