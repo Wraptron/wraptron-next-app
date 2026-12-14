@@ -475,6 +475,27 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
   );
 };
 
+const PROJECT_PAGE_TABS = [
+  "overview",
+  "requirements",
+  "tasks",
+  "commits",
+  "teams",
+  "integrations",
+] as const;
+
+type ProjectPageTab = (typeof PROJECT_PAGE_TABS)[number];
+
+function resolveProjectPageTab(raw: string | null): ProjectPageTab {
+  if (
+    raw != null &&
+    (PROJECT_PAGE_TABS as readonly string[]).includes(raw)
+  ) {
+    return raw as ProjectPageTab;
+  }
+  return "overview";
+}
+
 export default function ProjectPage() {
   const params = useParams();
   const router = useRouter();
@@ -483,11 +504,14 @@ export default function ProjectPage() {
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState<ProjectPageTab>(() =>
+    resolveProjectPageTab(searchParams.get("tab")),
+  );
   const [charterOpen, setCharterOpen] = useState(false);
   const [editSheetOpen, setEditSheetOpen] = useState(false);
 
   const projectId = params?.id ? parseInt(params.id as string) : null;
+  const tabFromUrl = resolveProjectPageTab(searchParams.get("tab"));
 
   useEffect(() => {
     if (!projectId || isNaN(projectId)) {
@@ -512,12 +536,38 @@ export default function ProjectPage() {
     fetchProject();
   }, [projectId]);
 
+  // Keep tab in sync when ?tab= changes (e.g. back from a task, browser back/forward).
+  useEffect(() => {
+    setActiveTab(tabFromUrl);
+  }, [tabFromUrl]);
+
   useEffect(() => {
     if (searchParams.get("edit") === "1" && project) {
       setEditSheetOpen(true);
-      router.replace(`/projects/${project.id}`, { scroll: false });
+      // Drop edit=1 but keep a valid ?tab= so the Tasks (etc.) selection survives.
+      const tab = resolveProjectPageTab(searchParams.get("tab"));
+      const qs = tab === "overview" ? "" : `?tab=${tab}`;
+      router.replace(`/projects/${project.id}${qs}`, { scroll: false });
     }
   }, [searchParams, project, router]);
+
+  const handleTabChange = useCallback(
+    (value: string) => {
+      const tab = resolveProjectPageTab(value);
+      setActiveTab(tab);
+      if (!projectId || isNaN(projectId)) return;
+      const next = new URLSearchParams(searchParams.toString());
+      next.delete("edit");
+      if (tab === "overview") next.delete("tab");
+      else next.set("tab", tab);
+      const qs = next.toString();
+      router.replace(
+        `/projects/${projectId}${qs ? `?${qs}` : ""}`,
+        { scroll: false },
+      );
+    },
+    [projectId, router, searchParams],
+  );
 
   const refreshProject = useCallback(async () => {
     if (!projectId || isNaN(projectId)) return;
@@ -660,7 +710,7 @@ export default function ProjectPage() {
 
         <Tabs
           value={activeTab}
-          onValueChange={setActiveTab}
+          onValueChange={handleTabChange}
           className="space-y-4"
         >
           <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
@@ -822,20 +872,9 @@ export default function ProjectPage() {
               projectManagerEmployeeId={project.project_manager_employee_id}
               onTaskUpdate={(taskUpdate) => {
                 if (taskUpdate) {
-                  setProject((current) => {
-                    if (!current) return current;
-                    const tasks = current.tasks ?? [];
-                    const index = tasks.findIndex((t) => t.id === taskUpdate.id);
-                    if (index >= 0) {
-                      const next = [...tasks];
-                      next[index] = { ...next[index], ...taskUpdate };
-                      return { ...current, tasks: next };
-                    }
-                    return {
-                      ...current,
-                      tasks: [taskUpdate, ...tasks],
-                    };
-                  });
+                  setProject((current) =>
+                    current ? mergeTaskIntoProject(current, taskUpdate) : current,
+                  );
                   return;
                 }
                 if (projectId) {
@@ -886,6 +925,33 @@ type TaskViewMode = "list" | "board" | "card" | "gantt";
 
 const PROJECT_TASKS_VIEW_KEY = "project_tasks_view_mode";
 
+/** Merge a PUT/create task response into project.tasks without dropping existing fields. */
+function mergeTaskIntoProject(project: Project, taskUpdate: Task): Project {
+  const tasks = project.tasks ?? [];
+  const index = tasks.findIndex((t) => t.id === taskUpdate.id);
+  if (index >= 0) {
+    const next = [...tasks];
+    next[index] = { ...next[index], ...taskUpdate };
+    return { ...project, tasks: next };
+  }
+  return {
+    ...project,
+    tasks: [taskUpdate, ...tasks],
+  };
+}
+
+/** Canonical task URL when key+number exist; otherwise the legacy project task route. */
+function projectTaskHref(
+  projectId: number,
+  projectKey: string | undefined,
+  task: Pick<Task, "id" | "number">,
+): string {
+  if (projectKey && task.number != null) {
+    return `/tasks/${projectKey}-${task.number}?from=project&projectId=${projectId}`;
+  }
+  return `/projects/${projectId}/tasks/${task.id}`;
+}
+
 function TaskViewSwitcher({
   tasks,
   projectId,
@@ -923,10 +989,6 @@ function TaskViewSwitcher({
   }, [viewMode]);
 
   const [inlineAddRequestId, setInlineAddRequestId] = useState(0);
-
-  const refreshTasks = () => {
-    onTaskUpdate();
-  };
 
   const startInlineAdd = () => {
     setViewMode("list");
@@ -996,14 +1058,16 @@ function TaskViewSwitcher({
         <TaskBoard
           tasks={tasks}
           projectId={projectId}
-          onTaskUpdate={refreshTasks}
+          projectKey={projectKey}
+          onTaskUpdate={onTaskUpdate}
         />
       )}
       {viewMode === "card" && (
         <TaskCardView
           tasks={tasks}
           projectId={projectId}
-          onUpdate={refreshTasks}
+          projectKey={projectKey}
+          onUpdate={onTaskUpdate}
         />
       )}
       {viewMode === "gantt" && (
@@ -1120,9 +1184,11 @@ function TaskKanbanCard({ task }: { task: Task }) {
 function SortableTaskCard({
   task,
   projectId,
+  projectKey,
 }: {
   task: Task;
   projectId: number;
+  projectKey?: string;
 }) {
   const {
     attributes,
@@ -1148,7 +1214,7 @@ function SortableTaskCard({
       {...listeners}
     >
       <Link
-        href={`/projects/${projectId}/tasks/${task.id}`}
+        href={projectTaskHref(projectId, projectKey, task)}
         className="block no-underline text-inherit"
         draggable={false}
         onClick={(e) => {
@@ -1166,12 +1232,14 @@ function TaskKanbanColumn({
   label,
   tasks: columnTasks,
   projectId,
+  projectKey,
   statusSubtext,
 }: {
   id: string;
   label: ReactNode;
   tasks: Task[];
   projectId: number;
+  projectKey?: string;
   statusSubtext: string;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id });
@@ -1198,6 +1266,7 @@ function TaskKanbanColumn({
                 key={task.id}
                 task={task}
                 projectId={projectId}
+                projectKey={projectKey}
               />
             ))}
             {columnTasks.length === 0 && (
@@ -1215,11 +1284,13 @@ function TaskKanbanColumn({
 function TaskBoard({
   tasks,
   projectId,
+  projectKey,
   onTaskUpdate,
 }: {
   tasks: Task[];
   projectId: number;
-  onTaskUpdate: () => void;
+  projectKey?: string;
+  onTaskUpdate: (taskUpdate?: Task) => void;
 }) {
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [localTasks, setLocalTasks] = useState<Task[]>(tasks);
@@ -1391,8 +1462,15 @@ function TaskBoard({
 
     void (async () => {
       try {
-        await projectsApi.updateTask(projectId, task.id, { status: newStatus });
-        onTaskUpdate();
+        const updated = await projectsApi.updateTask(projectId, task.id, {
+          status: newStatus,
+        });
+        setLocalTasks((prev) =>
+          prev.map((t) =>
+            t.id === task.id ? { ...t, ...updated } : t,
+          ),
+        );
+        onTaskUpdate(updated);
       } catch (err) {
         console.error("Error updating task status", err);
         setLocalTasks((prev) =>
@@ -1431,6 +1509,7 @@ function TaskBoard({
                   label={col.label}
                   tasks={columnTasks}
                   projectId={projectId}
+                  projectKey={projectKey}
                   statusSubtext={`${columnTasks.length} task${columnTasks.length !== 1 ? "s" : ""
                     }`}
                 />
@@ -2520,7 +2599,7 @@ function TaskListView({
                         )}
                         onClick={() =>
                           router.push(
-                            `/projects/${projectId}/tasks/${task.id}`,
+                            projectTaskHref(projectId, projectKey, task),
                           )
                         }
                       >
@@ -2577,11 +2656,13 @@ function TaskListView({
 function TaskCardView({
   tasks,
   projectId,
+  projectKey,
   onUpdate,
 }: {
   tasks: Task[];
   projectId: number;
-  onUpdate: () => void;
+  projectKey?: string;
+  onUpdate: (taskUpdate?: Task) => void;
 }) {
   const [updatingTaskIds, setUpdatingTaskIds] = useState<Record<number, boolean>>({});
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
@@ -2605,8 +2686,10 @@ function TaskCardView({
     if (newStatus === task.status || task.id < 0) return;
     setUpdatingTaskIds((prev) => ({ ...prev, [task.id]: true }));
     try {
-      await projectsApi.updateTask(projectId, task.id, { status: newStatus });
-      onUpdate();
+      const updated = await projectsApi.updateTask(projectId, task.id, {
+        status: newStatus,
+      });
+      onUpdate(updated);
     } catch (err) {
       console.error("Failed to update status:", err);
       alert(getApiErrorMessage(err, "Failed to update status. Please try again."));
@@ -2643,7 +2726,10 @@ function TaskCardView({
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       {tasks.map((task) => (
-        <Link key={task.id} href={`/projects/${projectId}/tasks/${task.id}`}>
+        <Link
+          key={task.id}
+          href={projectTaskHref(projectId, projectKey, task)}
+        >
           <Card className="hover:shadow-md transition-shadow cursor-pointer h-full">
             <CardContent className="p-4">
               <div className="flex items-start justify-between mb-2">

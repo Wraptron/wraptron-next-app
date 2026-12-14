@@ -1,6 +1,16 @@
 "use client";
 
-import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  forwardRef,
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   employeesApi,
@@ -11,7 +21,6 @@ import {
   WORKFLOW_CATEGORY_ORDER,
   type BoardTask,
   type Employee,
-  type Project,
   type TaskStatus,
   type WorkflowCategory,
 } from "@/lib/api";
@@ -64,7 +73,6 @@ import {
   TaskListInlineAddRow,
   hasInlineTaskDraft,
   inlineAddRowClassName,
-  inlineTaskFieldClassName,
   listInlineSelectClassName,
   TASK_PRIORITY_OPTIONS,
 } from "@/components/task-list-add-row";
@@ -83,6 +91,7 @@ import { TASK_TABLE_COLUMN_LABELS } from "@/lib/task-table-columns";
 import {
   ORG_TASKS_COL_WIDTHS_KEY,
   ORG_TASKS_DEFAULT_COL_WIDTHS,
+  useIsBelowSm,
 } from "@/lib/resizable-table-columns";
 import {
   buildStatusMetaByName,
@@ -90,8 +99,17 @@ import {
   statusWorkflowSortKey,
 } from "@/lib/task-list-order";
 import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
   AlertTriangle,
   Check,
+  ChevronsUpDown,
   Copy,
   GitMerge,
   GitPullRequest,
@@ -102,6 +120,187 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+
+/** Exclude from the inline create project picker (case-insensitive, trimmed). */
+const ARCHIVED_PROJECT_STATUS = "Archived";
+const INLINE_PROJECT_SEARCH_THRESHOLD = 8;
+/** Keep /tasks project list warm; opening the picker must not wait on network. */
+const PROJECTS_SWR_DEDUPE_MS = 5 * 60 * 1000;
+
+type ProjectPickerOption = {
+  id: number;
+  key?: string;
+  name: string;
+  status: string;
+  project_manager_employee_id?: number | null;
+};
+
+type InlineProjectPickerHandle = {
+  openAndFocus: () => void;
+};
+
+function isArchivedProjectStatus(status: string): boolean {
+  return status.trim().toLowerCase() === ARCHIVED_PROJECT_STATUS.toLowerCase();
+}
+
+function projectOptionLabel(project: ProjectPickerOption): string {
+  const key = project.key?.trim();
+  return key ? `${key} - ${project.name}` : project.name;
+}
+
+function projectCompactLabel(project: ProjectPickerOption): string {
+  return project.key?.trim() || project.name;
+}
+
+const InlineProjectPicker = memo(
+  forwardRef<
+    InlineProjectPickerHandle,
+    {
+      value: string;
+      projects: ProjectPickerOption[];
+      loading?: boolean;
+      invalid: boolean;
+      onChange: (projectId: string) => void;
+      /** Mobile: fixed ~110px trigger showing project key only. */
+      compact?: boolean;
+    }
+  >(function InlineProjectPicker(
+    {
+      value,
+      projects,
+      loading = false,
+      invalid,
+      onChange,
+      compact = false,
+    },
+    ref,
+  ) {
+    const [open, setOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const selected = useMemo(
+      () => projects.find((project) => String(project.id) === value) ?? null,
+      [projects, value],
+    );
+    const searchable = projects.length > INLINE_PROJECT_SEARCH_THRESHOLD;
+    const optionLabels = useMemo(
+      () =>
+        projects.map((project) => ({
+          project,
+          label: projectOptionLabel(project),
+        })),
+      [projects],
+    );
+
+    useImperativeHandle(ref, () => ({
+      openAndFocus: () => {
+        setOpen(true);
+        requestAnimationFrame(() => {
+          triggerRef.current?.focus();
+        });
+      },
+    }));
+
+    const stop = (event: React.SyntheticEvent) => {
+      event.stopPropagation();
+    };
+    const triggerClassName = cn(
+      listInlineSelectClassName,
+      "normal-case",
+      compact ? "w-[110px] shrink-0" : "w-full max-w-full min-w-0",
+      invalid && "border-destructive",
+    );
+    const triggerLabel = selected ? (
+      <span className="truncate">
+        {compact
+          ? projectCompactLabel(selected)
+          : projectOptionLabel(selected)}
+      </span>
+    ) : (
+      <span className="truncate text-muted-foreground">
+        {compact ? "Project" : "Select project"}
+      </span>
+    );
+
+    const listBody = !open ? null : loading ? (
+      <div className="px-3 py-2 text-xs text-muted-foreground">
+        Loading projects…
+      </div>
+    ) : searchable ? (
+      <Command>
+        <CommandInput placeholder="Search projects…" />
+        <CommandList>
+          <CommandEmpty>No project found.</CommandEmpty>
+          <CommandGroup>
+            {optionLabels.map(({ project, label }) => (
+              <CommandItem
+                key={project.id}
+                value={`${label} ${project.id}`}
+                onSelect={() => {
+                  onChange(String(project.id));
+                  setOpen(false);
+                }}
+              >
+                <span className="truncate">{label}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    ) : (
+      <div className="max-h-64 overflow-y-auto py-1">
+        {optionLabels.map(({ project, label }) => (
+          <button
+            key={project.id}
+            type="button"
+            className={cn(
+              "flex w-full cursor-pointer items-center px-2 py-1.5 text-left text-xs outline-none hover:bg-accent",
+              String(project.id) === value && "bg-accent",
+            )}
+            onClick={() => {
+              onChange(String(project.id));
+              setOpen(false);
+            }}
+          >
+            <span className="truncate">{label}</span>
+          </button>
+        ))}
+      </div>
+    );
+
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            ref={triggerRef}
+            role="combobox"
+            aria-expanded={open}
+            aria-invalid={invalid || undefined}
+            aria-label="Select project"
+            className={cn(
+              triggerClassName,
+              "flex items-center justify-between gap-1 text-left",
+            )}
+            onClick={stop}
+            onPointerDown={stop}
+          >
+            {triggerLabel}
+            <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-50" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="w-[var(--radix-popover-trigger-width)] min-w-[220px] p-0 duration-0 data-[state=open]:animate-none data-[state=closed]:animate-none"
+          align="start"
+          onClick={stop}
+          onPointerDown={stop}
+        >
+          {listBody}
+        </PopoverContent>
+      </Popover>
+    );
+  }),
+);
+InlineProjectPicker.displayName = "InlineProjectPicker";
 
 /** Client-side mirror of the server's category transition rules (UX only —
  * the API enforces them regardless). */
@@ -348,11 +547,14 @@ export default function TasksBoardPage() {
   const [inlineAddActive, setInlineAddActive] = useState(false);
   const [inlineTitle, setInlineTitle] = useState("");
   const [inlineProject, setInlineProject] = useState("");
+  const [inlineProjectInvalid, setInlineProjectInvalid] = useState(false);
   const [inlineAssignee, setInlineAssignee] = useState("unassigned");
   const [inlineApprover, setInlineApprover] = useState("unassigned");
   const [inlineDeadline, setInlineDeadline] = useState("");
   const [inlinePriority, setInlinePriority] = useState("medium");
   const createInFlightRef = useRef(false);
+  const inlineProjectPickerRef = useRef<InlineProjectPickerHandle>(null);
+  const isBelowSm = useIsBelowSm();
 
   useEffect(() => {
     setSelectedTaskIds([]);
@@ -403,7 +605,11 @@ export default function TasksBoardPage() {
   const { data: projectsRes, isLoading: projectsLoading } = useSWR(
     buildSwrKey("/api/projects?limit=500", orgId),
     () => projectsApi.getAll({ limit: 500 }),
-    { dedupingInterval: 5000 },
+    {
+      dedupingInterval: PROJECTS_SWR_DEDUPE_MS,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+    },
   );
 
   const { data: employeesRes, isLoading: employeesLoading } = useSWR(
@@ -418,8 +624,36 @@ export default function TasksBoardPage() {
 
   const tasks = tasksOverride ?? (boardRes?.data ?? []);
   const statuses = statusesRes?.data ?? [];
-  const projects = projectsRes?.data ?? [];
   const employees = employeesRes?.data ?? [];
+
+  /** Slim in-memory list for pickers/filters — drop full project row payloads. */
+  const projectOptions = useMemo<ProjectPickerOption[]>(() => {
+    return (projectsRes?.data ?? []).map((project) => ({
+      id: project.id,
+      key: project.key,
+      name: project.project_name,
+      status: project.status,
+      project_manager_employee_id: project.project_manager_employee_id ?? null,
+    }));
+  }, [projectsRes?.data]);
+
+  const creatableProjects = useMemo(() => {
+    return projectOptions
+      .filter((project) => !isArchivedProjectStatus(project.status))
+      .slice()
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          sensitivity: "base",
+        }),
+      );
+  }, [projectOptions]);
+
+  const filterInlineProjectId = useMemo(() => {
+    if (projectFilter === "all") return "";
+    return creatableProjects.some((project) => String(project.id) === projectFilter)
+      ? projectFilter
+      : "";
+  }, [creatableProjects, projectFilter]);
 
   const loading =
     (!boardRes && boardLoading) ||
@@ -789,8 +1023,7 @@ export default function TasksBoardPage() {
     [tasksById, onTaken],
   );
 
-  // Visible list columns: key · title · status · priority · assignee · approver · due.
-  // Project / PRs stay omitted from the default set.
+  // Visible list columns: key · title · project · status · priority · assignee · approver · due.
   const listColumns: CollectionColumn[] = useMemo(
     () => [
       {
@@ -821,6 +1054,39 @@ export default function TasksBoardPage() {
           return (
             <span className="block truncate font-medium text-foreground" title={title}>
               {title}
+            </span>
+          );
+        },
+      },
+      {
+        id: "project",
+        header: TASK_TABLE_COLUMN_LABELS.project,
+        className:
+          "hidden sm:table-cell w-[156px] whitespace-nowrap overflow-hidden",
+        headerClassName: "hidden sm:table-cell w-[156px]",
+        sortValue: (item) =>
+          tasksById.get(Number(item.id))?.project_name ?? "",
+        cell: (item) => {
+          const task = tasksById.get(Number(item.id));
+          if (!task) return "—";
+          const name = task.project_name?.trim() || "—";
+          const key = task.project_key?.trim();
+          const titleAttr = key ? `${key} - ${name}` : name;
+          return (
+            <span
+              className="block truncate whitespace-nowrap"
+              title={titleAttr}
+            >
+              {key ? (
+                <>
+                  <span className="mr-1 inline-block rounded bg-muted px-1 py-px font-mono text-[10px] leading-none text-muted-foreground align-middle">
+                    {key}
+                  </span>
+                  {name}
+                </>
+              ) : (
+                name
+              )}
             </span>
           );
         },
@@ -1000,43 +1266,63 @@ export default function TasksBoardPage() {
     ],
   );
 
-  const defaultInlineProjectId = useMemo(() => {
-    if (projectFilter !== "all") return projectFilter;
-    return projects[0] ? String(projects[0].id) : "";
-  }, [projectFilter, projects]);
-
   useEffect(() => {
     if (!inlineAddActive) return;
-    const targetProject = inlineProject || defaultInlineProjectId;
-    setInlineProject((current) => current || defaultInlineProjectId);
-    if (targetProject) {
-      const proj = projects.find((p) => String(p.id) === targetProject);
-      if (proj?.project_manager_employee_id != null && inlineApprover === "unassigned") {
-        setInlineApprover(String(proj.project_manager_employee_id));
-      }
+    if (!filterInlineProjectId) return;
+    setInlineProject((current) => current || filterInlineProjectId);
+  }, [inlineAddActive, filterInlineProjectId]);
+
+  useEffect(() => {
+    if (!inlineAddActive || !inlineProject) return;
+    if (inlineApprover !== "unassigned") return;
+    const proj = creatableProjects.find(
+      (project) => String(project.id) === inlineProject,
+    );
+    if (proj?.project_manager_employee_id != null) {
+      setInlineApprover(String(proj.project_manager_employee_id));
     }
-  }, [inlineAddActive, defaultInlineProjectId, inlineProject, projects, inlineApprover]);
+  }, [creatableProjects, inlineAddActive, inlineApprover, inlineProject]);
 
   const resetInlineAdd = useCallback(() => {
     setInlineTitle("");
-    setInlineProject(defaultInlineProjectId);
+    setInlineProject(filterInlineProjectId);
+    setInlineProjectInvalid(false);
     setInlineAssignee("unassigned");
     setInlineApprover("unassigned");
     setInlineDeadline("");
     setInlinePriority("medium");
     setInlineAddActive(false);
-  }, [defaultInlineProjectId]);
+  }, [filterInlineProjectId]);
 
-  const handleInlineCreateTask = useCallback(async () => {
-    const title = inlineTitle.trim();
-    const projectId = inlineProject || defaultInlineProjectId;
-    if (!title || !projectId) {
-      if (!projectId) {
-        setNotice("Select a project before creating a task.");
+  const handleInlineProjectChange = useCallback(
+    (projectId: string) => {
+      setInlineProject(projectId);
+      setInlineProjectInvalid(false);
+      const proj = creatableProjects.find(
+        (project) => String(project.id) === projectId,
+      );
+      if (proj?.project_manager_employee_id != null) {
+        setInlineApprover(String(proj.project_manager_employee_id));
       }
-      return;
+    },
+    [creatableProjects],
+  );
+
+  const focusInlineProjectPicker = useCallback(() => {
+    setInlineProjectInvalid(true);
+    inlineProjectPickerRef.current?.openAndFocus();
+  }, []);
+
+  const handleInlineCreateTask = useCallback(async (): Promise<boolean> => {
+    const title = inlineTitle.trim();
+    const projectId = inlineProject;
+    if (!projectId) {
+      setNotice("Select a project before creating a task.");
+      focusInlineProjectPicker();
+      return false;
     }
-    if (createInFlightRef.current) return;
+    if (!title) return false;
+    if (createInFlightRef.current) return false;
 
     const parsedProjectId = parseInt(projectId, 10);
     const assignedEmployeeId =
@@ -1053,7 +1339,9 @@ export default function TasksBoardPage() {
         ? null
         : employeeOptions.find((option) => option.id === approverEmployeeId)
           ?.label ?? null;
-    const project = projects.find((entry) => entry.id === parsedProjectId);
+    const project = creatableProjects.find(
+      (entry) => entry.id === parsedProjectId,
+    );
     const defaultStatus = orderedStatuses[0]?.name ?? "backlog";
     const statusMeta = statusByName.get(defaultStatus.toLowerCase());
     const tempId = -Date.now();
@@ -1070,7 +1358,7 @@ export default function TasksBoardPage() {
       number: 0,
       display_key: "…",
       project_key: project?.key ?? "",
-      project_name: project?.project_name ?? "",
+      project_name: project?.name ?? "",
       branch_name: null,
       assigned_employee_id: assignedEmployeeId,
       assignee_name: assigneeName,
@@ -1083,10 +1371,7 @@ export default function TasksBoardPage() {
     };
 
     setInlineTitle("");
-    setInlineAssignee("unassigned");
-    setInlineApprover("unassigned");
-    setInlineDeadline("");
-    setInlinePriority("medium");
+    setInlineProjectInvalid(false);
     startTransition(() => {
       setTasks((prev) => [optimisticTask, ...prev]);
     });
@@ -1107,17 +1392,20 @@ export default function TasksBoardPage() {
         );
       });
       void mutateResource("/api/tasks");
+      return true;
     } catch (err) {
       startTransition(() => {
         setTasks((prev) => prev.filter((task) => task.id !== tempId));
       });
       setNotice(err instanceof Error ? err.message : "Failed to create task");
+      return false;
     } finally {
       createInFlightRef.current = false;
     }
   }, [
-    defaultInlineProjectId,
+    creatableProjects,
     employeeOptions,
+    focusInlineProjectPicker,
     inlineApprover,
     inlineAssignee,
     inlineDeadline,
@@ -1125,18 +1413,20 @@ export default function TasksBoardPage() {
     inlineProject,
     inlineTitle,
     orderedStatuses,
-    projects,
     statusByName,
   ]);
 
   const handleInlineAddCommit = useCallback(() => {
-    void handleInlineCreateTask();
-    setInlineAddActive(false);
+    void (async () => {
+      const created = await handleInlineCreateTask();
+      if (created) {
+        setInlineAddActive(false);
+      }
+    })();
   }, [handleInlineCreateTask]);
 
   const renderInlineAddRow = useCallback(
     ({
-      colSpan,
       selectionEnabled,
     }: {
       colSpan: number;
@@ -1148,6 +1438,9 @@ export default function TasksBoardPage() {
       }
 
       const defaultStatus = orderedStatuses[0]?.name ?? "backlog";
+      const selectedInlineProject = creatableProjects.find(
+        (project) => String(project.id) === inlineProject,
+      );
 
       return (
         <TaskListInlineAddRow
@@ -1160,110 +1453,134 @@ export default function TasksBoardPage() {
           {selectionEnabled && (
             <TableCell className="w-10 !px-2 py-0" />
           )}
-          <TableCell className="w-[100px] !pl-2 py-0" />
+          <TableCell className="w-[100px] !pl-2 py-0">
+            {selectedInlineProject?.key ? (
+              <span className="block truncate font-mono text-xs text-muted-foreground">
+                {selectedInlineProject.key}-
+              </span>
+            ) : (
+              <span className="text-xs text-muted-foreground/60">Key</span>
+            )}
+          </TableCell>
           <TableCell className="max-w-0 w-full py-0">
-            <TaskListInlineTitleInput
-              value={inlineTitle}
-              onChange={setInlineTitle}
-              onSubmit={() => void handleInlineCreateTask()}
-              onCancel={resetInlineAdd}
-              autoFocus
-            />
+            {isBelowSm ? (
+              <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                <InlineProjectPicker
+                  ref={inlineProjectPickerRef}
+                  value={inlineProject}
+                  projects={creatableProjects}
+                  loading={projectsLoading && !projectsRes}
+                  invalid={inlineProjectInvalid}
+                  onChange={handleInlineProjectChange}
+                  compact
+                />
+                <div className="min-w-0 flex-1">
+                  <TaskListInlineTitleInput
+                    value={inlineTitle}
+                    onChange={setInlineTitle}
+                    onSubmit={() => void handleInlineCreateTask()}
+                    onCancel={resetInlineAdd}
+                    autoFocus
+                  />
+                </div>
+              </div>
+            ) : (
+              <TaskListInlineTitleInput
+                value={inlineTitle}
+                onChange={setInlineTitle}
+                onSubmit={() => void handleInlineCreateTask()}
+                onCancel={resetInlineAdd}
+                autoFocus
+              />
+            )}
+          </TableCell>
+          <TableCell className="hidden sm:table-cell w-[156px] whitespace-nowrap overflow-hidden py-0">
+            {!isBelowSm ? (
+              <InlineProjectPicker
+                ref={inlineProjectPickerRef}
+                value={inlineProject}
+                projects={creatableProjects}
+                loading={projectsLoading && !projectsRes}
+                invalid={inlineProjectInvalid}
+                onChange={handleInlineProjectChange}
+              />
+            ) : null}
           </TableCell>
           <TableCell className="w-[104px] sm:w-[140px] py-0 whitespace-nowrap">
             <span className="text-xs capitalize text-muted-foreground">
               {defaultStatus.replace(/_/g, " ")}
             </span>
           </TableCell>
-          <TableCell className="hidden sm:table-cell w-[100px] py-0">
-            <Select value={inlinePriority} onValueChange={setInlinePriority}>
-              <SelectTrigger
-                className={cn(inlineTaskFieldClassName, "w-[90px] capitalize")}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {TASK_PRIORITY_OPTIONS.map((priority) => (
-                  <SelectItem
-                    key={priority}
-                    value={priority}
-                    className="capitalize"
-                  >
-                    {priority}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="w-[96px] !px-1 py-0">
-            <Select
-              value={inlineAssignee}
-              onValueChange={setInlineAssignee}
-            >
-              <SelectTrigger
-                className={cn(inlineTaskFieldClassName, "h-7 w-7 p-0 justify-center")}
-                onClick={(event) => event.stopPropagation()}
-                aria-label="New task assignee"
-              >
-                <SelectValue placeholder="—" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                {employees.map((employee) => (
-                  <SelectItem key={employee.id} value={String(employee.id)}>
-                    {employee.first_name} {employee.last_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="hidden sm:table-cell w-[96px] !px-1 py-0">
-            <Select value={inlineApprover} onValueChange={setInlineApprover}>
-              <SelectTrigger
-                className={cn(inlineTaskFieldClassName, "h-7 w-7 p-0 justify-center")}
-                onClick={(event) => event.stopPropagation()}
-                aria-label="New task approver"
-              >
-                <SelectValue placeholder="—" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                {employees.map((employee) => (
-                  <SelectItem key={employee.id} value={String(employee.id)}>
-                    {employee.first_name} {employee.last_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </TableCell>
-          <TableCell className="hidden sm:table-cell w-[130px] py-0">
-            <Input
-              type="date"
-              value={inlineDeadline}
-              onChange={(event) => setInlineDeadline(event.target.value)}
-              className={cn(inlineTaskFieldClassName, "w-[120px]")}
+          <TableCell className="hidden sm:table-cell w-[100px] whitespace-nowrap overflow-hidden py-0">
+            <div
               onClick={(event) => event.stopPropagation()}
-              aria-label="New task deadline"
+              className="shrink-0"
+            >
+              <select
+                value={inlinePriority}
+                onChange={(event) => setInlinePriority(event.target.value)}
+                className={cn(listInlineSelectClassName, "w-[90px] text-xs")}
+                aria-label="New task priority"
+              >
+                {TASK_PRIORITY_OPTIONS.map((priority) => (
+                  <option key={priority} value={priority}>
+                    {priority}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </TableCell>
+          <TableCell className="w-[96px] whitespace-nowrap overflow-hidden !px-1 py-0">
+            <TaskAssigneeAvatarSelect
+              value={inlineAssignee}
+              options={employeeOptions}
+              onChange={setInlineAssignee}
+              ariaLabel="New task assignee"
             />
+          </TableCell>
+          <TableCell className="hidden sm:table-cell w-[96px] whitespace-nowrap overflow-hidden !px-1 py-0">
+            <TaskAssigneeAvatarSelect
+              value={inlineApprover}
+              options={employeeOptions}
+              onChange={setInlineApprover}
+              ariaLabel="New task approver"
+            />
+          </TableCell>
+          <TableCell className="hidden sm:table-cell w-[130px] whitespace-nowrap overflow-hidden py-0">
+            <div
+              onClick={(event) => event.stopPropagation()}
+              className="flex shrink-0 items-center"
+            >
+              <Input
+                type="date"
+                value={inlineDeadline}
+                onChange={(event) => setInlineDeadline(event.target.value)}
+                className="h-7 w-[120px] shrink-0 px-2 py-0.5 text-xs border-border/40 bg-transparent shadow-none hover:bg-muted/40 hover:border-border/70"
+                aria-label="New task deadline"
+              />
+            </div>
           </TableCell>
         </TaskListInlineAddRow>
       );
     },
     [
-      defaultInlineProjectId,
-      employees,
+      creatableProjects,
+      employeeOptions,
       handleInlineAddCommit,
       handleInlineCreateTask,
+      handleInlineProjectChange,
       inlineAddActive,
       inlineApprover,
       inlineAssignee,
       inlineDeadline,
       inlinePriority,
       inlineProject,
+      inlineProjectInvalid,
       inlineTitle,
+      isBelowSm,
       orderedStatuses,
-      projects,
+      projectsLoading,
+      projectsRes,
       resetInlineAdd,
     ],
   );
@@ -1484,10 +1801,10 @@ export default function TasksBoardPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All projects</SelectItem>
-                    {projects.map((p) => (
+                    {projectOptions.map((p) => (
                       <SelectItem key={p.id} value={String(p.id)}>
                         {p.key ? `${p.key} · ` : ""}
-                        {p.project_name}
+                        {p.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1599,10 +1916,10 @@ export default function TasksBoardPage() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All projects</SelectItem>
-            {projects.map((p) => (
+            {projectOptions.map((p) => (
               <SelectItem key={p.id} value={String(p.id)}>
                 {p.key ? `${p.key} · ` : ""}
-                {p.project_name}
+                {p.name}
               </SelectItem>
             ))}
           </SelectContent>

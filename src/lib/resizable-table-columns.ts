@@ -29,12 +29,15 @@ export const TASK_KEY_COL_WIDTH = 100;
  * is included, so both columns are 96px.
  */
 export const TASK_PERSON_COL_WIDTH = 96;
+/** Org `/tasks` Project column (between Title and Status). */
+export const TASK_PROJECT_COL_WIDTH = 156;
 
 /**
  * Bump when checkbox/key defaults change so previously saved widths
  * (including the 60px clamp of the old 50px checkbox) are not reapplied.
+ * v3: Project column restored on org `/tasks`.
  */
-const COL_WIDTH_LAYOUT_VERSION = 2;
+const COL_WIDTH_LAYOUT_VERSION = 3;
 
 const LAYOUT_RESET_COLUMN_IDS = new Set<string>([
   SELECTION_COLUMN_ID,
@@ -55,6 +58,7 @@ export const ORG_TASKS_DEFAULT_COL_WIDTHS: ColumnWidthMap = {
   [SELECTION_COLUMN_ID]: TASK_CHECKBOX_COL_WIDTH,
   key: TASK_KEY_COL_WIDTH,
   title: null,
+  project: TASK_PROJECT_COL_WIDTH,
   status: 140,
   priority: 100,
   assignee: TASK_PERSON_COL_WIDTH,

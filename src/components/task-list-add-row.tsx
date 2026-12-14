@@ -105,7 +105,7 @@ function isInlineAddOutsideTarget(target: EventTarget | null): boolean {
   const element = target instanceof Element ? target : target.parentElement;
   if (!element) return true;
   return !element.closest(
-    '[data-slot="select-content"], [data-radix-popper-content-wrapper], [role="listbox"]',
+    '[data-slot="select-content"], [data-slot="command"], [data-radix-popper-content-wrapper], [role="listbox"]',
   );
 }
 
