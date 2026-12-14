@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   employeesApi,
   taskStatusesApi,
@@ -145,9 +145,23 @@ function describeActivity(entry: TaskDetail["activity"][number]): string {
   }
 }
 
+function projectBackHref(searchParams: URLSearchParams): string {
+  const from = searchParams.get("from");
+  const projectId = searchParams.get("projectId");
+  if (
+    from === "project" &&
+    projectId != null &&
+    /^\d+$/.test(projectId)
+  ) {
+    return `/projects/${projectId}?tab=tasks`;
+  }
+  return "/tasks";
+}
+
 export default function TaskDetailPage() {
   const params = useParams<{ key: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const { setTitle } = usePageTitle();
 
@@ -172,6 +186,7 @@ export default function TaskDetailPage() {
   taskRef.current = task;
 
   const taskKey = decodeURIComponent(params.key ?? "");
+  const backHref = projectBackHref(searchParams);
 
   const load = useCallback(async () => {
     try {
@@ -517,7 +532,7 @@ export default function TaskDetailPage() {
     return (
       <div className="flex flex-col items-start gap-3 p-6">
         <p className="text-sm text-destructive">{error}</p>
-        <Button variant="outline" onClick={() => router.push("/tasks")}>
+        <Button variant="outline" onClick={() => router.push(backHref)}>
           <ArrowLeft className="mr-1 h-4 w-4" /> Back to board
         </Button>
       </div>
@@ -536,7 +551,7 @@ export default function TaskDetailPage() {
     <div className="mx-auto flex max-w-4xl flex-col gap-4 p-4">
       <div className="flex items-center gap-2">
         <Button asChild variant="ghost" size="sm">
-          <Link href="/tasks">
+          <Link href={backHref}>
             <ArrowLeft className="mr-1 h-4 w-4" /> Tasks
           </Link>
         </Button>
