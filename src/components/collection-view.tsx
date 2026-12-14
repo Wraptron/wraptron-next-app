@@ -584,7 +584,9 @@ export function CollectionView({
         </TableHeader>
         <TableBody>
           {leadingRow}
-          {loading ? (
+          {/* Only replace the body with a loading row on the true first load.
+              If rows already exist, keep them visible while data revalidates. */}
+          {loading && items.length === 0 ? (
             <TableRow>
               <TableCell
                 colSpan={colSpan}

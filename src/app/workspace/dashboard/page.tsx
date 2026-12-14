@@ -4,8 +4,10 @@ import { PageShell } from "@/components/page-shell";
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import useSWR from "swr";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { useAuth } from "@/contexts/auth-context";
+import { useOrganization } from "@/contexts/organization-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -21,14 +23,13 @@ import {
 } from "lucide-react";
 import {
   attendanceApi,
-  employeesApi,
-  projectsApi,
-  type Task,
-  type Project,
+  tasksApi,
+  type BoardTask,
   type AttendanceSession,
   type WorkMode,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { buildSwrKey } from "@/lib/swr";
 import { WorkspaceDashboardMetrics } from "@/components/workspace-dashboard-metrics";
 
 const WORK_MODES: {
@@ -70,8 +71,6 @@ function getDeviceInfo(): Record<string, unknown> {
   };
 }
 
-type TaskWithProject = Task & { project_name: string };
-
 function getTaskStatusGroup(status?: string): "completed" | "planned" {
   const normalized = (status ?? "").trim().toLowerCase().replace(/\s/g, "_");
   return normalized === "done" || normalized === "completed"
@@ -81,18 +80,19 @@ function getTaskStatusGroup(status?: string): "completed" | "planned" {
 
 export default function WorkspaceDashboardPage() {
   const { user } = useAuth();
+  const { activeOrg } = useOrganization();
+  const orgId = activeOrg?.id != null ? Number(activeOrg.id) : null;
   const { setTitle } = usePageTitle();
   const [session, setSession] = useState<AttendanceSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [tasksLoading, setTasksLoading] = useState(true);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [workMode, setWorkMode] = useState<WorkMode | null>(null);
   const [liveSeconds, setLiveSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [taskError, setTaskError] = useState<string | null>(null);
-  const [plannedTasks, setPlannedTasks] = useState<TaskWithProject[]>([]);
-  const [assignedTasksCount, setAssignedTasksCount] = useState(0);
-  const [completedTasksCount, setCompletedTasksCount] = useState(0);
+  const [plannedTasks, setPlannedTasks] = useState<BoardTask[]>([]);
   const [sessions, setSessions] = useState<AttendanceSession[]>([]);
 
   const fetchToday = useCallback(async () => {
@@ -116,89 +116,90 @@ export default function WorkspaceDashboardPage() {
     fetchToday();
   }, [fetchToday]);
 
-  const fetchAssignedTasks = useCallback(async () => {
+  const {
+    data: taskStats,
+    error: taskStatsError,
+    isLoading: taskStatsLoading,
+  } = useSWR(
+    user?.id ? buildSwrKey("/api/tasks/me/stats", orgId) : null,
+    () => tasksApi.myStats(),
+    { dedupingInterval: 15_000, keepPreviousData: true },
+  );
+
+  const assignedTasksCount = taskStats?.assigned ?? 0;
+  const completedTasksCount = taskStats?.completed ?? 0;
+  const countsLoading = Boolean(user?.id) && taskStatsLoading && !taskStats;
+
+  useEffect(() => {
+    let cancelled = false;
+    const employeeId = taskStats?.employee_id;
     if (!user?.id) {
       setTasksLoading(false);
       setPlannedTasks([]);
-      setAssignedTasksCount(0);
-      setCompletedTasksCount(0);
+      return;
+    }
+    if (taskStatsLoading && !taskStats) {
+      setTasksLoading(true);
+      return;
+    }
+    if (employeeId == null) {
+      setPlannedTasks([]);
+      setTaskError(
+        taskStatsError
+          ? "Failed to load assigned tasks."
+          : "Employee profile is not linked to your account.",
+      );
+      setTasksLoading(false);
       return;
     }
 
     setTasksLoading(true);
     setTaskError(null);
-    try {
-      const [employeesRes, projectsRes] = await Promise.all([
-        employeesApi.getAll({ limit: 500 }),
-        projectsApi.getAll({ limit: 500, include_tasks: true }),
-      ]);
-
-      const currentEmployee = employeesRes.data.find(
-        (employee) => employee.user_id === user.id,
-      );
-
-      if (!currentEmployee) {
-        setPlannedTasks([]);
-        setAssignedTasksCount(0);
-        setCompletedTasksCount(0);
-        setTaskError("Employee profile is not linked to your account.");
-        return;
+    void (async () => {
+      try {
+        const board = await tasksApi.board({
+          assigned_employee_id: employeeId,
+        });
+        if (cancelled) return;
+        const planned = (board.data ?? [])
+          .filter((task) => getTaskStatusGroup(task.status) !== "completed")
+          .sort((a, b) => {
+            const aDate = a.end_date
+              ? new Date(a.end_date).getTime()
+              : Number.MAX_SAFE_INTEGER;
+            const bDate = b.end_date
+              ? new Date(b.end_date).getTime()
+              : Number.MAX_SAFE_INTEGER;
+            if (aDate !== bDate) return aDate - bDate;
+            return (a.title || "").localeCompare(b.title || "");
+          });
+        setPlannedTasks(planned);
+      } catch {
+        if (!cancelled) {
+          setTaskError("Failed to load assigned tasks.");
+          setPlannedTasks([]);
+        }
+      } finally {
+        if (!cancelled) setTasksLoading(false);
       }
+    })();
 
-      const assigned: TaskWithProject[] = [];
-      projectsRes.data.forEach((project: Project) => {
-        (project.tasks || []).forEach((task: Task) => {
-          if (task.assigned_employee_id === currentEmployee.id) {
-            assigned.push({
-              ...task,
-              project_name: project.project_name || `Project #${project.id}`,
-            });
-          }
-        });
-      });
-
-      const planned = assigned
-        .filter((task) => getTaskStatusGroup(task.status) !== "completed")
-        .sort((a, b) => {
-          const aDate = a.end_date
-            ? new Date(a.end_date).getTime()
-            : Number.MAX_SAFE_INTEGER;
-          const bDate = b.end_date
-            ? new Date(b.end_date).getTime()
-            : Number.MAX_SAFE_INTEGER;
-          if (aDate !== bDate) return aDate - bDate;
-          return (a.title || "").localeCompare(b.title || "");
-        });
-
-      const completedCount = assigned.filter(
-        (task) => getTaskStatusGroup(task.status) === "completed",
-      ).length;
-
-      setPlannedTasks(planned);
-      setAssignedTasksCount(assigned.length);
-      setCompletedTasksCount(completedCount);
-    } catch {
-      setTaskError("Failed to load assigned tasks.");
-      setPlannedTasks([]);
-      setAssignedTasksCount(0);
-      setCompletedTasksCount(0);
-    } finally {
-      setTasksLoading(false);
-    }
-  }, [user?.id]);
-
-  useEffect(() => {
-    fetchAssignedTasks();
-  }, [fetchAssignedTasks]);
+    return () => {
+      cancelled = true;
+    };
+  }, [taskStats, taskStatsError, taskStatsLoading, user?.id]);
 
   useEffect(() => {
     let cancelled = false;
+    setSessionsLoading(true);
     void (async () => {
       try {
         const res = await attendanceApi.getMySessions({ limit: 30 });
         if (!cancelled) setSessions(res.sessions ?? []);
       } catch {
         if (!cancelled) setSessions([]);
+      } finally {
+        if (!cancelled) setSessionsLoading(false);
       }
     })();
     return () => {
@@ -454,7 +455,9 @@ export default function WorkspaceDashboardPage() {
         <WorkspaceDashboardMetrics
           assignedTasksCount={assignedTasksCount}
           completedTasksCount={completedTasksCount}
+          countsLoading={countsLoading}
           sessions={sessions}
+          sessionsLoading={sessionsLoading}
         />
 
         <Card>

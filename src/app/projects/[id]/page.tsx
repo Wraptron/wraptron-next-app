@@ -147,6 +147,10 @@ import {
   Users,
 } from "lucide-react";
 import { TaskGanttLoader } from "@/components/gantt/TaskGanttLoader";
+import {
+  KanbanDragHandle,
+  type KanbanDragHandleBindings,
+} from "@/components/collection-kanban-view";
 
 const SERVICE_OPTIONS = [
   "AI Development",
@@ -1145,13 +1149,20 @@ function findTaskColumn(
   return undefined;
 }
 
-function TaskKanbanCard({ task }: { task: Task }) {
+function TaskKanbanCard({
+  task,
+  drag,
+}: {
+  task: Task;
+  drag?: KanbanDragHandleBindings;
+}) {
   return (
-    <Card className="cursor-grab border border-border bg-card shadow-none active:cursor-grabbing">
+    <Card className="cursor-pointer border border-border bg-card shadow-none">
       <CardContent className="p-3">
         <div className="flex justify-between items-start mb-2">
-          <div className="min-w-0 flex-1">
-            <h4 className="font-semibold text-sm line-clamp-2">{task.title}</h4>
+          <div className="flex min-w-0 flex-1 items-start gap-1">
+            <KanbanDragHandle label="Drag task" {...drag} />
+            <h4 className="min-w-0 flex-1 font-semibold text-sm line-clamp-2">{task.title}</h4>
           </div>
           <div className="ml-2 shrink-0">
             {getStatusIconHelper(task.status)}
@@ -1194,6 +1205,7 @@ function SortableTaskCard({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -1206,13 +1218,7 @@ function SortableTaskCard({
   };
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className="touch-none"
-      {...attributes}
-      {...listeners}
-    >
+    <div ref={setNodeRef} style={style} className="min-w-0">
       <Link
         href={projectTaskHref(projectId, projectKey, task)}
         className="block no-underline text-inherit"
@@ -1221,7 +1227,15 @@ function SortableTaskCard({
           if (isDragging) e.preventDefault();
         }}
       >
-        <TaskKanbanCard task={task} />
+        <TaskKanbanCard
+          task={task}
+          drag={{
+            setActivatorNodeRef,
+            attributes,
+            listeners,
+            isDragging,
+          }}
+        />
       </Link>
     </div>
   );

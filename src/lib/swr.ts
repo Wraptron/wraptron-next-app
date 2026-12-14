@@ -58,7 +58,9 @@ export const swrConfig: SWRConfiguration = {
 };
 
 /**
- * Mutates all cached keys matching a specific resource prefix.
+ * Revalidates all cached keys matching a resource prefix without clearing
+ * existing data. (Passing `undefined` as mutate data with populateCache:true
+ * blanks the cache in SWR 2 and flashes empty/loading UI.)
  * Example: `mutateResource("/api/projects")` or `mutateResource("/api/tasks")`.
  */
 export async function mutateResource(resourcePrefix: string) {
@@ -73,7 +75,7 @@ export async function mutateResource(resourcePrefix: string) {
       return false;
     },
     undefined,
-    { revalidate: true },
+    { revalidate: true, populateCache: false },
   );
 }
 

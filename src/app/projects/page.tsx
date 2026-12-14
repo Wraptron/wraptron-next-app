@@ -37,6 +37,10 @@ import {
 import { ProjectFormSheet } from "@/components/project-form-sheet";
 import { ProjectTaskCompletion } from "@/components/project-task-completion";
 import {
+  KanbanDragHandle,
+  type KanbanDragHandleBindings,
+} from "@/components/collection-kanban-view";
+import {
   DndContext,
   DragOverlay,
   useSensor,
@@ -202,20 +206,23 @@ const ProjectKanbanCard = ({
   onEdit,
   onDelete,
   onCardClick,
+  drag,
 }: {
   project: Project;
   onEdit?: () => void;
   onDelete?: () => void;
   onCardClick?: () => void;
+  drag?: KanbanDragHandleBindings;
 }) => (
   <Card
-    className="cursor-grab border border-border bg-card shadow-none active:cursor-grabbing"
+    className="cursor-pointer border border-border bg-card shadow-none"
     onClick={onCardClick}
   >
     <CardContent className="p-3">
       <div className="flex justify-between items-start mb-2">
-        <div className="min-w-0 flex-1">
-          <h4 className="font-semibold text-sm line-clamp-2">
+        <div className="flex min-w-0 flex-1 items-start gap-1">
+          <KanbanDragHandle label="Drag project" {...drag} />
+          <h4 className="min-w-0 flex-1 font-semibold text-sm line-clamp-2">
             {project.project_name || "Project"}
           </h4>
         </div>
@@ -283,6 +290,7 @@ const SortableProjectCard = ({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -295,19 +303,19 @@ const SortableProjectCard = ({
   };
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className="touch-none"
-      {...attributes}
-      {...listeners}
-    >
+    <div ref={setNodeRef} style={style} className="min-w-0">
       <ProjectKanbanCard
         project={project}
         onEdit={onEdit}
         onDelete={() => onDelete(project)}
         onCardClick={() => {
           if (!isDragging) onCardClick(project);
+        }}
+        drag={{
+          setActivatorNodeRef,
+          attributes,
+          listeners,
+          isDragging,
         }}
       />
     </div>

@@ -31,6 +31,7 @@ import { buildSwrKey, mutateResource } from "@/lib/swr";
 import { usePageTitle } from "@/contexts/page-title-context";
 import {
   CollectionKanbanView,
+  KanbanDragHandle,
   type CollectionKanbanColumn,
 } from "@/components/collection-kanban-view";
 import {
@@ -436,16 +437,18 @@ function TaskBoardCard({
       }
       className={cn(
         "rounded-lg border border-border bg-card p-3 shadow-none",
-        interactive === "drag" &&
-        "cursor-grab active:cursor-grabbing",
+        interactive === "drag" && "cursor-pointer",
         interactive === "click" &&
         "cursor-pointer transition-colors hover:bg-muted/40",
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
-          {task.display_key}
-        </span>
+        <div className="flex items-start gap-1">
+          {interactive === "drag" ? <KanbanDragHandle label="Drag task" /> : null}
+          <span className="text-xs font-medium text-muted-foreground">
+            {task.display_key}
+          </span>
+        </div>
         <CopyBranchButton task={task} onTaken={onTaken} />
       </div>
       <h4 className="mt-1 line-clamp-2 text-sm font-semibold text-foreground">
@@ -594,9 +597,14 @@ export default function TasksBoardPage() {
     mutate: mutateBoard,
   } = useSWR(boardKey, () => tasksApi.board(boardFilterParams), {
     dedupingInterval: 5000,
+    keepPreviousData: true,
+    revalidateOnFocus: false,
   });
 
-  const { data: statusesRes, isLoading: statusesLoading } = useSWR(
+  /** Patches in flight — keep local override so a board refetch cannot blank the table. */
+  const patchInFlightRef = useRef(0);
+
+  const { data: statusesRes } = useSWR(
     buildSwrKey("/api/task-statuses", orgId),
     () => taskStatusesApi.getAll(),
     { dedupingInterval: 10000 },
@@ -612,13 +620,17 @@ export default function TasksBoardPage() {
     },
   );
 
-  const { data: employeesRes, isLoading: employeesLoading } = useSWR(
+  const { data: employeesRes } = useSWR(
     buildSwrKey("/api/employees?employment_status=active&limit=500", orgId),
     () => employeesApi.getAll({ employment_status: "active", limit: 500 }),
     { dedupingInterval: 10000 },
   );
 
+  // Sync override away once SWR has real board data — but never while a patch
+  // is in flight, and never when board data is missing (would flash empty rows).
   useEffect(() => {
+    if (!boardRes?.data) return;
+    if (patchInFlightRef.current > 0) return;
     setTasksOverride(null);
   }, [boardRes?.data]);
 
@@ -655,11 +667,9 @@ export default function TasksBoardPage() {
       : "";
   }, [creatableProjects, projectFilter]);
 
-  const loading =
-    (!boardRes && boardLoading) ||
-    (!statusesRes && statusesLoading) ||
-    (!projectsRes && projectsLoading) ||
-    (!employeesRes && employeesLoading);
+  // First board load only — never blank the table for status/project/employee
+  // revalidation or for an in-flight inline patch.
+  const loading = !boardRes && boardLoading && tasksOverride == null;
 
   const setTasks = useCallback<React.Dispatch<React.SetStateAction<BoardTask[]>>>(
     (action) => {
@@ -878,6 +888,7 @@ export default function TasksBoardPage() {
       errorMessage: string,
     ) => {
       const previous = task;
+      patchInFlightRef.current += 1;
       setUpdatingTaskIds((prev) => ({ ...prev, [task.id]: true }));
       setTasks((prev) =>
         reorderTasks(
@@ -888,11 +899,20 @@ export default function TasksBoardPage() {
       );
       try {
         const updated = await tasksApi.update(task.id, payload);
-        void mutateResource("/api/tasks");
-        setTasks((prev) =>
+        const mergeTask = (list: BoardTask[]) =>
           reorderTasks(
-            prev.map((current) => (current.id === task.id ? updated : current)),
-          ),
+            list.map((current) =>
+              current.id === task.id ? { ...current, ...updated } : current,
+            ),
+          );
+        setTasks((prev) => mergeTask(prev));
+        // In-place cache update only — no full-list refetch (avoids blank flash).
+        await mutateBoard(
+          (current) => {
+            if (!current?.data) return current;
+            return { ...current, data: mergeTask(current.data) };
+          },
+          { revalidate: false, populateCache: true },
         );
       } catch (err) {
         setTasks((prev) =>
@@ -904,14 +924,18 @@ export default function TasksBoardPage() {
         );
         setNotice(err instanceof Error ? err.message : errorMessage);
       } finally {
+        patchInFlightRef.current = Math.max(0, patchInFlightRef.current - 1);
         setUpdatingTaskIds((prev) => {
           const next = { ...prev };
           delete next[task.id];
           return next;
         });
+        if (patchInFlightRef.current === 0) {
+          setTasksOverride(null);
+        }
       }
     },
-    [reorderTasks],
+    [mutateBoard, reorderTasks],
   );
 
   const handleInlineStatusChange = useCallback(
@@ -1597,24 +1621,49 @@ export default function TasksBoardPage() {
         return;
       }
       const previous = task;
+      patchInFlightRef.current += 1;
       setTasks((prev) =>
-        prev.map((t) =>
-          t.id === task.id
-            ? { ...t, status: toStatus.name, category: toStatus.category }
-            : t,
+        reorderTasks(
+          prev.map((t) =>
+            t.id === task.id
+              ? { ...t, status: toStatus.name, category: toStatus.category }
+              : t,
+          ),
         ),
       );
       try {
-        await tasksApi.update(task.id, { status: toStatus.name });
-        void mutateResource("/api/tasks");
+        const updated = await tasksApi.update(task.id, {
+          status: toStatus.name,
+        });
+        const mergeTask = (list: BoardTask[]) =>
+          reorderTasks(
+            list.map((t) =>
+              t.id === task.id ? { ...t, ...updated } : t,
+            ),
+          );
+        setTasks((prev) => mergeTask(prev));
+        await mutateBoard(
+          (current) => {
+            if (!current?.data) return current;
+            return { ...current, data: mergeTask(current.data) };
+          },
+          { revalidate: false, populateCache: true },
+        );
       } catch (err) {
         setTasks((prev) =>
-          prev.map((t) => (t.id === previous.id ? previous : t)),
+          reorderTasks(
+            prev.map((t) => (t.id === previous.id ? previous : t)),
+          ),
         );
         setNotice(err instanceof Error ? err.message : "Move failed");
+      } finally {
+        patchInFlightRef.current = Math.max(0, patchInFlightRef.current - 1);
+        if (patchInFlightRef.current === 0) {
+          setTasksOverride(null);
+        }
       }
     },
-    [tasksById, statusByName, user?.role],
+    [mutateBoard, reorderTasks, tasksById, statusByName, user?.role],
   );
 
   const startInlineAdd = useCallback(() => {
