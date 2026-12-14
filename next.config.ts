@@ -74,7 +74,11 @@ const posthogHost =
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["192.168.29.136"],
   outputFileTracingRoot: path.join(__dirname),
-  transpilePackages: ["@uiw/react-md-editor", "@uiw/react-markdown-preview"],
+  transpilePackages: [
+    "@blocknote/core",
+    "@blocknote/react",
+    "@blocknote/shadcn",
+  ],
 
   async headers() {
     return [
