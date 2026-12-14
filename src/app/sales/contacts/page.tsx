@@ -12,6 +12,7 @@ import {
 } from "@/components/collection-view";
 import {
   CollectionKanbanView,
+  KanbanDragHandle,
   type CollectionKanbanColumn,
 } from "@/components/collection-kanban-view";
 import {
@@ -647,15 +648,18 @@ export default function ContactsPage() {
       const company = contactCompanyLine(contact);
       const phone = contact.phone?.trim() || contact.mobile?.trim();
       return (
-        <Card className="min-w-0 cursor-grab gap-0 overflow-hidden border border-border bg-card py-0 shadow-none active:cursor-grabbing">
+        <Card className="min-w-0 cursor-pointer gap-0 overflow-hidden border border-border bg-card py-0 shadow-none">
           <CardContent className="min-w-0 p-3">
             <div className="mb-2 flex min-w-0 items-start justify-between gap-2">
-              <h4
-                className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold"
-                title={name}
-              >
-                {name}
-              </h4>
+              <div className="flex min-w-0 flex-1 items-start gap-1">
+                <KanbanDragHandle label="Drag contact" />
+                <h4
+                  className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold"
+                  title={name}
+                >
+                  {name}
+                </h4>
+              </div>
               <div
                 className="flex shrink-0 gap-1"
                 onClick={(e) => e.stopPropagation()}

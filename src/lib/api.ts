@@ -3020,6 +3020,15 @@ export interface TakeTaskResponse extends BoardTask {
 }
 
 export const tasksApi = {
+  /** Workspace Work summary tiles — assigned/completed counts for the current user. */
+  myStats: async (): Promise<{
+    assigned: number;
+    completed: number;
+    employee_id: number | null;
+  }> => {
+    return fetchApi("/api/tasks/me/stats");
+  },
+
   board: async (filters?: TaskBoardFilters): Promise<{ data: BoardTask[] }> => {
     const params = new URLSearchParams();
     if (filters?.project_id) params.set("project_id", String(filters.project_id));
