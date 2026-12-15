@@ -454,8 +454,8 @@ export function HrMetricsMatrix() {
             ) : null}
           </div>
           <p className="max-w-3xl text-sm text-muted-foreground">
-            Monthly workload distribution (Load %), attendance rates, working
-            hours, and task completion performance matrix.
+            Monthly workload share (Load % of open + completed tasks), attendance,
+            working hours, and task completion (Performance %).
           </p>
         </div>
 
