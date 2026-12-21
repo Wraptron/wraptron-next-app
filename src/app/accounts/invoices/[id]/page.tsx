@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
   invoicesApi,
   invoiceSettingsApi,
@@ -27,6 +28,7 @@ export default function InvoiceDetailPage() {
   const params = useParams();
   const router = useRouter();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [settings, setSettings] = useState<InvoiceSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -115,15 +117,17 @@ export default function InvoiceDetailPage() {
               <h1 className="text-2xl font-bold">{invoice.invoice_number}</h1>
               <p className="mt-1 text-muted-foreground">{invoice.customer_name}</p>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-destructive hover:text-destructive"
-              onClick={() => setDeleteOpen(true)}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </Button>
+            {can("invoices.delete") && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </Button>
+            )}
           </div>
         </div>
 

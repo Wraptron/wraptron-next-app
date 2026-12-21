@@ -35,6 +35,7 @@ import {
   type SalesStage,
 } from "@/lib/api";
 import { useCurrency } from "@/contexts/currency-context";
+import { usePermission } from "@/hooks/use-permission";
 
 interface DealFormProps {
   deal?: Deal;
@@ -61,6 +62,8 @@ const CREATE_NEW_COMPANY_VALUE = "__create_new_company__";
 
 export function DealForm({ deal, onSuccess, onCancel }: DealFormProps) {
   const { currency: defaultCurrency } = useCurrency();
+  const can = usePermission();
+  const canCreateCompany = can("sales.create");
   const [loading, setLoading] = useState(false);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -427,12 +430,14 @@ export function DealForm({ deal, onSuccess, onCancel }: DealFormProps) {
             <SelectValue placeholder="Select companies" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={CREATE_NEW_COMPANY_VALUE}>
-              <span className="flex items-center gap-2 text-primary">
-                <Plus className="h-4 w-4" />
-                Create new company
-              </span>
-            </SelectItem>
+            {canCreateCompany && (
+              <SelectItem value={CREATE_NEW_COMPANY_VALUE}>
+                <span className="flex items-center gap-2 text-primary">
+                  <Plus className="h-4 w-4" />
+                  Create new company
+                </span>
+              </SelectItem>
+            )}
             {companies.map((company) => (
               <SelectItem key={company.company_id} value={company.company_id.toString()}>
                 {company.company_name || company.name}

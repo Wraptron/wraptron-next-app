@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { invoicesApi } from "@/lib/api";
+import { usePermission } from "@/hooks/use-permission";
 import {
   Card,
   CardContent,
@@ -21,6 +22,8 @@ function formatInvoiceNumber(value: string) {
 }
 
 export function SettingsInvoiceNumber() {
+  const can = usePermission();
+  const canEdit = can("settings.update");
   const [startNumber, setStartNumber] = useState("1");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -106,6 +109,7 @@ export function SettingsInvoiceNumber() {
                 max={999999}
                 step={1}
                 value={startNumber}
+                disabled={!canEdit}
                 onChange={(e) => setStartNumber(e.target.value)}
               />
               <p className="text-sm text-muted-foreground">
@@ -118,9 +122,11 @@ export function SettingsInvoiceNumber() {
             {message ? (
               <p className="text-sm text-green-700">{message}</p>
             ) : null}
-            <Button onClick={onSave} disabled={saving}>
-              {saving ? "Saving..." : "Save invoice number"}
-            </Button>
+            {canEdit && (
+              <Button onClick={onSave} disabled={saving}>
+                {saving ? "Saving..." : "Save invoice number"}
+              </Button>
+            )}
           </div>
         )}
       </CardContent>

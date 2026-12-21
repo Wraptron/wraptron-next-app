@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import { invoicesApi, type Invoice } from "@/lib/api";
 import {
   CollectionView,
@@ -185,7 +186,7 @@ function invoiceToCollectionItem(invoice: Invoice): CollectionItem {
 function buildInvoiceColumns(
   invoices: Invoice[],
   onView: (invoice: Invoice) => void,
-  onDelete: (invoice: Invoice) => void,
+  onDelete?: (invoice: Invoice) => void,
 ): CollectionColumn[] {
   const byId = new Map(invoices.map((inv) => [inv.id, inv]));
 
@@ -278,15 +279,17 @@ function buildInvoiceColumns(
             >
               <Eye className="h-4 w-4" />
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-destructive hover:text-destructive"
-              onClick={() => onDelete(inv)}
-              aria-label={`Delete ${inv.invoice_number}`}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
+            {onDelete && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => onDelete(inv)}
+                aria-label={`Delete ${inv.invoice_number}`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         );
       },
@@ -301,7 +304,7 @@ function InvoiceCard({
 }: {
   invoice: Invoice;
   onView: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }) {
   return (
     <Card className="transition-shadow hover:shadow-md">
@@ -338,14 +341,16 @@ function InvoiceCard({
             <Eye className="mr-1 h-4 w-4" />
             View
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive hover:text-destructive"
-            onClick={onDelete}
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          {onDelete && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              onClick={onDelete}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -355,6 +360,9 @@ function InvoiceCard({
 export default function AccountsInvoicesPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canCreate = can("invoices.create");
+  const canDelete = can("invoices.delete");
   const [viewMode, setViewMode] = useCollectionViewMode(
     "accounts_invoices_view_mode",
     "list",
@@ -427,8 +435,9 @@ export default function AccountsInvoicesPage() {
   };
 
   const invoiceTableColumns = useMemo(
-    () => buildInvoiceColumns(invoices, openView, openDelete),
-    [invoices],
+    () =>
+      buildInvoiceColumns(invoices, openView, canDelete ? openDelete : undefined),
+    [invoices, canDelete],
   );
 
   const listDescription = loading
@@ -514,7 +523,7 @@ export default function AccountsInvoicesPage() {
             key={invoice.id}
             invoice={invoice}
             onView={() => openView(invoice)}
-            onDelete={() => openDelete(invoice)}
+            onDelete={canDelete ? () => openDelete(invoice) : undefined}
           />
         ))}
       </div>
@@ -534,11 +543,15 @@ export default function AccountsInvoicesPage() {
         <CollectionPageToolbar
           viewMode={viewMode}
           onViewModeChange={setViewMode}
-          newAction={{
-            label: "New Invoice",
-            href: "/invoices/new",
-            ariaLabel: "Create new invoice",
-          }}
+          newAction={
+            canCreate
+              ? {
+                  label: "New Invoice",
+                  href: "/invoices/new",
+                  ariaLabel: "Create new invoice",
+                }
+              : undefined
+          }
           className="w-full lg:w-auto"
         >
           <Button
@@ -595,7 +608,7 @@ export default function AccountsInvoicesPage() {
         </div>
       )}
 
-      {showEmpty && viewMode !== "list" && (
+      {showEmpty && viewMode !== "list" && canCreate && (
         <div className="mt-8 text-center text-muted-foreground">
           <p>No invoices yet.</p>
           <Button

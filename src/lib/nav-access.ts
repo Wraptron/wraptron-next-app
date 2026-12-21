@@ -31,7 +31,9 @@ export const MENU_PERMISSION: Record<string, string | null> = {
   settings: "settings.read",
 };
 
+// First matching prefix wins, so more specific prefixes come first.
 const PATH_PERMISSION_RULES: ReadonlyArray<readonly [string, string]> = [
+  ["/accounts/invoices", "invoices.read"],
   ["/sales", "sales.read"],
   ["/customer-onboarding", "sales.read"],
   ["/projects", "projects.read"],

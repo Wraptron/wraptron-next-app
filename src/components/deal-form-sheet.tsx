@@ -45,6 +45,7 @@ import {
 import { Loader2, ChevronsUpDown, Plus, X } from "lucide-react";
 import { dealsApi, contactsApi, companiesApi, type Deal, type CreateDealInput, type CreateContactInput, type CreateCompanyInput, type Contact, type Company } from "@/lib/api";
 import { useCurrency } from "@/contexts/currency-context";
+import { usePermission } from "@/hooks/use-permission";
 import { DEFAULT_DEAL_STAGES, useSalesStages } from "@/hooks/use-sales-stages";
 
 const MAIN_CONTENT_PORTAL_ID = "main-content-portal";
@@ -74,6 +75,8 @@ export function DealFormSheet({
   deal,
 }: DealFormSheetProps) {
   const { currency: defaultCurrency } = useCurrency();
+  const can = usePermission();
+  const canCreateCompany = can("sales.create");
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState(initialFormState);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -464,31 +467,35 @@ export function DealFormSheet({
                             );
                           })}
                         </CommandGroup>
-                        <CommandGroup>
-                          <CommandItem
-                            onSelect={() => {
-                              setCompanyOpen(false);
-                              setCreateCompanyOpen(true);
-                            }}
-                            className="text-primary"
-                          >
-                            <Plus className="mr-2 h-4 w-4" />
-                            Create new company
-                          </CommandItem>
-                        </CommandGroup>
+                        {canCreateCompany && (
+                          <CommandGroup>
+                            <CommandItem
+                              onSelect={() => {
+                                setCompanyOpen(false);
+                                setCreateCompanyOpen(true);
+                              }}
+                              className="text-primary"
+                            >
+                              <Plus className="mr-2 h-4 w-4" />
+                              Create new company
+                            </CommandItem>
+                          </CommandGroup>
+                        )}
                       </CommandList>
                     </Command>
                   </PopoverContent>
                 </Popover>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Create company"
-                  onClick={() => setCreateCompanyOpen(true)}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
+                {canCreateCompany && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Create company"
+                    onClick={() => setCreateCompanyOpen(true)}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                )}
                 {formData.company_id && (
                   <Button
                     type="button"

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
   companiesApi,
   hsnCodesApi,
@@ -282,6 +283,9 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
 
   const isEdit = typeof invoiceId === "number" && !Number.isNaN(invoiceId);
   const listHref = "/sales/quotes?tab=invoices";
+  const can = usePermission();
+  const canSave = isEdit ? can("invoices.update") : can("invoices.create");
+  const canSend = canSave && can("invoices.update");
 
   useEffect(() => {
     setTitle(isEdit ? "Edit Invoice" : "New Invoice");
@@ -301,7 +305,9 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       try {
         const [companyRes, projectRes, productRes, categoryRes, hsnRes, nextNumber] =
           await Promise.all([
-            companiesApi.getAll({ limit: 1000 }),
+            companiesApi
+              .getAll({ limit: 1000 })
+              .catch(() => ({ data: [] as Company[] })),
             projectsApi.getAll({ limit: 1000 }),
             productsApi.getAll({ limit: 1000 }),
             productCategoriesApi.getAll(),
@@ -864,21 +870,30 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/20 px-3 py-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={saving !== null}
-                    onClick={() => onSave("draft")}
-                  >
-                    {saving === "draft" ? "Saving..." : "Save as Draft"}
-                  </Button>
-                  <Button
-                    type="button"
-                    disabled={saving !== null}
-                    onClick={() => onSave("sent")}
-                  >
-                    {saving === "sent" ? "Sending..." : "Save and Send"}
-                  </Button>
+                  {canSave ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={saving !== null}
+                      onClick={() => onSave("draft")}
+                    >
+                      {saving === "draft" ? "Saving..." : "Save as Draft"}
+                    </Button>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">
+                      You don&apos;t have permission to{" "}
+                      {isEdit ? "edit invoices" : "create invoices"}.
+                    </span>
+                  )}
+                  {canSend && (
+                    <Button
+                      type="button"
+                      disabled={saving !== null}
+                      onClick={() => onSave("sent")}
+                    >
+                      {saving === "sent" ? "Sending..." : "Save and Send"}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="outline"

@@ -3386,7 +3386,8 @@ export const formsApi = {
 
 export interface InvoiceSettings {
   id: number;
-  user_id: number;
+  /** Last editor; null once that user has been deleted. */
+  user_id: number | null;
   company_name: string;
   company_address: string;
   company_gst: string;
