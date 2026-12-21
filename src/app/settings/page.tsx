@@ -4,6 +4,7 @@ import { PageShell } from "@/components/page-shell";
 import React, { useState, useEffect } from "react";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { useCurrency } from "@/contexts/currency-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
   githubApi,
   salesStagesApi,
@@ -87,6 +88,8 @@ const UI_LOCALE_KEY = "wraptron-ui-locale";
 
 export default function Settings() {
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canEditInvoiceSettings = can("settings.update");
   const { currency, setCurrency, formatCurrency } = useCurrency();
   const { theme, setTheme } = useTheme();
   const searchParams = useSearchParams();
@@ -890,6 +893,7 @@ export default function Settings() {
                 <Label htmlFor="invoice-company-name">Company name *</Label>
                 <Input
                   id="invoice-company-name"
+                  disabled={!canEditInvoiceSettings}
                   value={invoiceSettingsForm.company_name}
                   onChange={(e) =>
                     setInvoiceSettingsForm((p) => ({
@@ -903,6 +907,7 @@ export default function Settings() {
                 <Label htmlFor="invoice-company-gst">GST *</Label>
                 <Input
                   id="invoice-company-gst"
+                  disabled={!canEditInvoiceSettings}
                   value={invoiceSettingsForm.company_gst}
                   onChange={(e) =>
                     setInvoiceSettingsForm((p) => ({
@@ -917,6 +922,7 @@ export default function Settings() {
                 <Textarea
                   id="invoice-company-address"
                   rows={3}
+                  disabled={!canEditInvoiceSettings}
                   value={invoiceSettingsForm.company_address}
                   onChange={(e) =>
                     setInvoiceSettingsForm((p) => ({
@@ -930,6 +936,7 @@ export default function Settings() {
                 <Label htmlFor="invoice-company-logo-url">Logo URL</Label>
                 <Input
                   id="invoice-company-logo-url"
+                  disabled={!canEditInvoiceSettings}
                   placeholder="https://... or data:image/png;base64,..."
                   value={invoiceSettingsForm.company_logo_url}
                   onChange={(e) =>
@@ -942,12 +949,19 @@ export default function Settings() {
               </div>
             </div>
             <div className="mt-4 flex items-center gap-3">
-              <Button
-                onClick={handleSaveInvoiceSettings}
-                disabled={invoiceSettingsSaving}
-              >
-                {invoiceSettingsSaving ? "Saving..." : "Save invoice settings"}
-              </Button>
+              {canEditInvoiceSettings ? (
+                <Button
+                  onClick={handleSaveInvoiceSettings}
+                  disabled={invoiceSettingsSaving}
+                >
+                  {invoiceSettingsSaving ? "Saving..." : "Save invoice settings"}
+                </Button>
+              ) : (
+                <span className="text-sm text-muted-foreground">
+                  Only members with settings update permission can change these
+                  details.
+                </span>
+              )}
               {invoiceSettings?.updated_at && (
                 <span className="text-sm text-muted-foreground">
                   Last updated: {formatDate(invoiceSettings.updated_at)}

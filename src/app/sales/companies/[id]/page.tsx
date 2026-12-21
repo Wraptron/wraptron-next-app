@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { companiesApi, contactsApi, type Company, type Contact } from "@/lib/api";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +66,7 @@ async function fetchLinkedContacts(company: Company): Promise<Contact[]> {
 export default function CompanyDetailPage() {
   const params = useParams();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
   const [company, setCompany] = useState<Company | null>(null);
   const [linkedContacts, setLinkedContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -175,14 +177,16 @@ export default function CompanyDetailPage() {
                 </a>
               </Button>
             ) : null}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setEditDialogOpen(true)}
-            >
-              <Edit className="mr-1 h-4 w-4" />
-              Edit
-            </Button>
+            {can("sales.update") && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEditDialogOpen(true)}
+              >
+                <Edit className="mr-1 h-4 w-4" />
+                Edit
+              </Button>
+            )}
           </div>
         </div>
 

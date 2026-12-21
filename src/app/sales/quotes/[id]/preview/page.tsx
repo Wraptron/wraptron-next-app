@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
   invoiceSettingsApi,
   quotesApi,
@@ -36,6 +37,9 @@ export default function QuotePreviewPage() {
   const params = useParams();
   const router = useRouter();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canConvert =
+    can("invoices.create") && (can("sales.create") || can("sales.update"));
   const [quote, setQuote] = useState<Quote | null>(null);
   const [settings, setSettings] = useState<InvoiceSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -212,7 +216,7 @@ export default function QuotePreviewPage() {
               </Link>
             </Button>
           )}
-          {!isInvoice ? (
+          {!isInvoice && canConvert ? (
             <Button
               onClick={handleConvertToInvoice}
               disabled={!quote || converting}

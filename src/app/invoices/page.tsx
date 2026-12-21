@@ -5,6 +5,7 @@ import { PageShell } from "@/components/page-shell";
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
   invoicesApi,
   type Invoice,
@@ -84,6 +85,7 @@ const money = (value: number) =>
 export default function InvoicesPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
   const [rows, setRows] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -244,10 +246,12 @@ export default function InvoicesPage() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle>Invoices</CardTitle>
-            <Button onClick={openCreate}>
-              <Plus className="h-4 w-4 mr-2" />
-              New Invoice
-            </Button>
+            {can("invoices.create") && (
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4 mr-2" />
+                New Invoice
+              </Button>
+            )}
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -278,20 +282,24 @@ export default function InvoicesPage() {
                             <Button variant="outline" size="sm" onClick={() => openView(row)}>
                               <Eye className="h-4 w-4" />
                             </Button>
-                            <Button variant="outline" size="sm" onClick={() => openEdit(row)}>
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="text-red-600 hover:text-red-700"
-                              onClick={() => {
-                                setSelected(row);
-                                setDeleteOpen(true);
-                              }}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            {can("invoices.update") && (
+                              <Button variant="outline" size="sm" onClick={() => openEdit(row)}>
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                            )}
+                            {can("invoices.delete") && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-red-600 hover:text-red-700"
+                                onClick={() => {
+                                  setSelected(row);
+                                  setDeleteOpen(true);
+                                }}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            )}
                           </div>
                         </TableCell>
                       </TableRow>

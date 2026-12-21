@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
   invoicesApi,
   quotesApi,
@@ -73,6 +74,10 @@ export default function QuotesPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canReadInvoices = can("invoices.read");
+  const canUpdateInvoices = can("invoices.update");
+  const canDeleteInvoices = can("invoices.delete");
   const initialTab =
     searchParams.get("tab") === "invoices" ? "invoices" : "quotes";
   const [tab, setTab] = useState<"quotes" | "invoices">(initialTab);
@@ -107,6 +112,11 @@ export default function QuotesPage() {
   }, []);
 
   const loadInvoices = useCallback(async () => {
+    if (!canReadInvoices) {
+      setInvoices([]);
+      setLoadingInvoices(false);
+      return;
+    }
     setLoadingInvoices(true);
     try {
       const list = await invoicesApi.getAll({ limit: 200 });
@@ -116,7 +126,7 @@ export default function QuotesPage() {
     } finally {
       setLoadingInvoices(false);
     }
-  }, []);
+  }, [canReadInvoices]);
 
   useEffect(() => {
     loadQuotes();
@@ -124,9 +134,12 @@ export default function QuotesPage() {
   }, [loadQuotes, loadInvoices]);
 
   useEffect(() => {
-    const next = searchParams.get("tab") === "invoices" ? "invoices" : "quotes";
+    const next =
+      searchParams.get("tab") === "invoices" && canReadInvoices
+        ? "invoices"
+        : "quotes";
     setTab(next);
-  }, [searchParams]);
+  }, [searchParams, canReadInvoices]);
 
   const onTabChange = (value: string) => {
     const next = value === "invoices" ? "invoices" : "quotes";
@@ -232,7 +245,9 @@ export default function QuotesPage() {
           <Tabs value={tab} onValueChange={onTabChange}>
             <TabsList className="mb-4">
               <TabsTrigger value="quotes">Quotes</TabsTrigger>
-              <TabsTrigger value="invoices">Invoices</TabsTrigger>
+              {canReadInvoices && (
+                <TabsTrigger value="invoices">Invoices</TabsTrigger>
+              )}
             </TabsList>
 
             <TabsContent value="quotes" className="mt-0">
@@ -459,40 +474,46 @@ export default function QuotesPage() {
                                 >
                                   <Eye className="h-4 w-4" />
                                 </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() =>
-                                    router.push(`/invoices/${row.id}/edit`)
-                                  }
-                                  aria-label="Edit invoice"
-                                  title="Edit invoice"
-                                >
-                                  <Pencil className="h-4 w-4" />
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={sendingInvoiceId === row.id}
-                                  onClick={() => onSendInvoice(row)}
-                                  aria-label="Send invoice email"
-                                  title="Send invoice email"
-                                >
-                                  <Mail className="h-4 w-4 text-blue-600" />
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="text-red-600 hover:text-red-700"
-                                  onClick={() => {
-                                    setSelectedInvoice(row);
-                                    setDeleteInvoiceOpen(true);
-                                  }}
-                                  aria-label="Delete invoice"
-                                  title="Delete invoice"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
+                                {canUpdateInvoices && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() =>
+                                      router.push(`/invoices/${row.id}/edit`)
+                                    }
+                                    aria-label="Edit invoice"
+                                    title="Edit invoice"
+                                  >
+                                    <Pencil className="h-4 w-4" />
+                                  </Button>
+                                )}
+                                {canUpdateInvoices && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={sendingInvoiceId === row.id}
+                                    onClick={() => onSendInvoice(row)}
+                                    aria-label="Send invoice email"
+                                    title="Send invoice email"
+                                  >
+                                    <Mail className="h-4 w-4 text-blue-600" />
+                                  </Button>
+                                )}
+                                {canDeleteInvoices && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="text-red-600 hover:text-red-700"
+                                    onClick={() => {
+                                      setSelectedInvoice(row);
+                                      setDeleteInvoiceOpen(true);
+                                    }}
+                                    aria-label="Delete invoice"
+                                    title="Delete invoice"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </Button>
+                                )}
                               </div>
                             </TableCell>
                           </TableRow>
