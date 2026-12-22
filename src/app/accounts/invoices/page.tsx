@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { usePermission } from "@/hooks/use-permission";
-import { invoicesApi, type Invoice } from "@/lib/api";
+import { invoiceLockState, invoicesApi, type Invoice } from "@/lib/api";
 import {
   CollectionView,
   type CollectionColumn,
@@ -279,7 +279,7 @@ function buildInvoiceColumns(
             >
               <Eye className="h-4 w-4" />
             </Button>
-            {onDelete && (
+            {onDelete && isDeletable(inv) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -295,6 +295,12 @@ function buildInvoiceColumns(
       },
     },
   ];
+}
+
+/** Sent and void Wraptron invoices are kept; drafts and Zoho imports can be deleted. */
+function isDeletable(invoice: Invoice): boolean {
+  const state = invoiceLockState(invoice);
+  return state === "draft" || state === "zoho";
 }
 
 function InvoiceCard({
@@ -523,7 +529,7 @@ export default function AccountsInvoicesPage() {
             key={invoice.id}
             invoice={invoice}
             onView={() => openView(invoice)}
-            onDelete={canDelete ? () => openDelete(invoice) : undefined}
+            onDelete={canDelete && isDeletable(invoice) ? () => openDelete(invoice) : undefined}
           />
         ))}
       </div>

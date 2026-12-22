@@ -3437,7 +3437,44 @@ export interface InvoiceItem {
   line_total?: number;
 }
 
-export type InvoiceStatus = "draft" | "sent";
+export type InvoiceStatus = "draft" | "sent" | "void";
+
+/**
+ * How an invoice may be changed. Zoho imports keep their own rules; sent
+ * Wraptron invoices are read-only and can only be voided. No status is a draft.
+ */
+export type InvoiceLockState = "zoho" | "draft" | "sent" | "void";
+
+export function invoiceLockState(
+  invoice: Pick<Invoice, "imported_from_zoho" | "status">,
+): InvoiceLockState {
+  if (invoice.imported_from_zoho === true) return "zoho";
+  const status = String(invoice.status ?? "").trim().toLowerCase();
+  if (!status || status === "draft") return "draft";
+  if (status === "void") return "void";
+  return "sent";
+}
+
+export type InvoiceEventType =
+  | "created"
+  | "converted_from_quote"
+  | "edited"
+  | "sent"
+  | "voided"
+  | "draft_deleted"
+  | "deleted";
+
+export interface InvoiceEvent {
+  id: number;
+  invoice_id: number;
+  invoice_number: string | null;
+  event_type: InvoiceEventType;
+  actor_user_id: number | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  occurred_at: string;
+  details: Record<string, unknown>;
+}
 
 export interface Invoice {
   id: number;
@@ -3473,6 +3510,10 @@ export interface Invoice {
   quote_id?: number | null;
   project_id?: number | null;
   project_name?: string | null;
+  voided_at?: string | null;
+  voided_by?: number | null;
+  voided_by_name?: string | null;
+  void_reason?: string | null;
   created_at: string;
   updated_at: string;
   items?: InvoiceItem[];
@@ -3683,6 +3724,9 @@ export interface Quote {
   customer_gst?: string;
   invoice_id?: number | null;
   invoice_number?: string | null;
+  invoice_status?: string | null;
+  /** The linked invoice with its own amounts, once it has been sent (never void). */
+  issued_invoice?: Invoice | null;
   created_at: string;
   updated_at: string;
   items?: QuoteItem[];
@@ -3782,6 +3826,7 @@ export const quotesApi = {
   },
   convertToInvoice: async (
     id: number,
+    idempotencyKey?: string,
   ): Promise<{
     quote: Quote;
     invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
@@ -3791,6 +3836,7 @@ export const quotesApi = {
       invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
     }>(`/api/quotes/${id}/convert`, {
       method: "POST",
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
   },
   downloadPdf: async (id: number): Promise<Blob> => {
@@ -3859,10 +3905,14 @@ export const invoicesApi = {
   getById: async (id: number): Promise<Invoice> => {
     return fetchApi<Invoice>(`/api/invoices/${id}`);
   },
-  create: async (data: CreateInvoiceInput): Promise<Invoice> => {
+  create: async (
+    data: CreateInvoiceInput,
+    idempotencyKey?: string,
+  ): Promise<Invoice> => {
     return fetchApi<Invoice>("/api/invoices", {
       method: "POST",
       body: JSON.stringify(data),
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
   },
   update: async (id: number, data: CreateInvoiceInput): Promise<Invoice> => {
@@ -3871,9 +3921,18 @@ export const invoicesApi = {
       body: JSON.stringify(data),
     });
   },
+  void: async (id: number, reason: string): Promise<Invoice> => {
+    return fetchApi<Invoice>(`/api/invoices/${id}/void`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+  getEvents: async (id: number): Promise<{ data: InvoiceEvent[] }> => {
+    return fetchApi<{ data: InvoiceEvent[] }>(`/api/invoices/${id}/events`);
+  },
   updateStatus: async (
     id: number,
-    status: InvoiceStatus,
+    status: Exclude<InvoiceStatus, "void">,
   ): Promise<{ id: number; invoice_number: string; status: string }> => {
     return fetchApi<{ id: number; invoice_number: string; status: string }>(
       `/api/invoices/${id}/status`,

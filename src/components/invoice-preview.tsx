@@ -86,6 +86,11 @@ export function InvoicePreview({
         </div>
         <div className="text-right">
           <div className="text-lg font-semibold">TAX INVOICE</div>
+          {String(invoice.status ?? "").toLowerCase() === "void" && (
+            <div className="my-1 inline-block rounded border-2 border-destructive px-2 text-base font-bold uppercase tracking-widest text-destructive">
+              Void
+            </div>
+          )}
           <div>#{invoice.invoice_number}</div>
           <div>Date: {formatDate(invoice.invoice_date)}</div>
           <div>Due: {formatDate(invoice.due_date)}</div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
@@ -12,6 +12,7 @@ import {
   type Quote,
 } from "@/lib/api";
 import { QuotePreview } from "@/components/quote-preview";
+import { InvoicePreview } from "@/components/invoice-preview";
 import { PageShell } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,14 +47,26 @@ export default function QuotePreviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [converting, setConverting] = useState(false);
+  /** One key per conversion attempt, so a retried click cannot make two invoices. */
+  const convertKey = useRef<string | null>(null);
 
   const id = typeof params.id === "string" ? parseInt(params.id, 10) : NaN;
-  const isInvoice =
-    Boolean(quote?.invoice_id) && Boolean(quote?.invoice_number);
+  // The quote screen shows the invoice only once it has been sent; a draft or
+  // void invoice leaves the quotation on screen.
+  const issuedInvoice = quote?.issued_invoice ?? null;
+  const isInvoice = issuedInvoice !== null;
+  const isLinked = Boolean(quote?.invoice_id);
   const documentLabel = isInvoice ? "Invoice" : "Quotation";
   const documentNumber = isInvoice
-    ? quote?.invoice_number
+    ? issuedInvoice.invoice_number
     : quote?.quote_number;
+  const documentTotal = (q: Quote) =>
+    issuedInvoice
+      ? Number(issuedInvoice.total || 0)
+      : Number(q.total || 0) ||
+        Number(q.subtotal || 0) +
+          Number(q.tax_total || 0) +
+          Number(q.adjustment_amount || 0);
 
   const canNativeShare =
     typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -81,12 +94,12 @@ export default function QuotePreviewPage() {
       return () => setTitle(null);
     }
     setTitle(
-      isInvoice
-        ? `Invoice ${quote.invoice_number}`
+      issuedInvoice
+        ? `Invoice ${issuedInvoice.invoice_number}`
         : `Quote ${quote.quote_number}`,
     );
     return () => setTitle(null);
-  }, [quote, isInvoice, setTitle]);
+  }, [quote, issuedInvoice, setTitle]);
 
   const handleDownloadPdf = async () => {
     if (!quote) return;
@@ -112,11 +125,13 @@ export default function QuotePreviewPage() {
   };
 
   const handleConvertToInvoice = async () => {
-    if (!quote || isInvoice) return;
+    if (!quote || isLinked || converting) return;
     setConverting(true);
     setError(null);
     try {
-      const result = await quotesApi.convertToInvoice(quote.id);
+      convertKey.current ??= crypto.randomUUID();
+      const result = await quotesApi.convertToInvoice(quote.id, convertKey.current);
+      convertKey.current = null;
       setQuote(result.quote);
       router.replace(
         result.invoice.tax_pending
@@ -134,11 +149,7 @@ export default function QuotePreviewPage() {
 
   const handleWhatsAppShare = () => {
     if (!quote || typeof window === "undefined") return;
-    const total =
-      Number(quote.total || 0) ||
-      Number(quote.subtotal || 0) +
-        Number(quote.tax_total || 0) +
-        Number(quote.adjustment_amount || 0);
+    const total = documentTotal(quote);
     const text = `${documentLabel} ${documentNumber || ""} for ${
       quote.customer_name || "Customer"
     } - ${new Intl.NumberFormat("en-IN", {
@@ -156,11 +167,7 @@ export default function QuotePreviewPage() {
 
   const handleEmailShare = () => {
     if (!quote || typeof window === "undefined") return;
-    const total =
-      Number(quote.total || 0) ||
-      Number(quote.subtotal || 0) +
-        Number(quote.tax_total || 0) +
-        Number(quote.adjustment_amount || 0);
+    const total = documentTotal(quote);
     const subject = `${documentLabel} ${documentNumber || ""} from Wraptron`;
     const body = `Dear ${quote.customer_name || "Customer"},\n\nPlease review our ${documentLabel.toLowerCase()} ${
       documentNumber || ""
@@ -177,11 +184,7 @@ export default function QuotePreviewPage() {
 
   const handleNativeShare = async () => {
     if (!quote || !canNativeShare) return;
-    const total =
-      Number(quote.total || 0) ||
-      Number(quote.subtotal || 0) +
-        Number(quote.tax_total || 0) +
-        Number(quote.adjustment_amount || 0);
+    const total = documentTotal(quote);
     try {
       await navigator.share({
         title: `${documentLabel} ${documentNumber || ""}`,
@@ -212,7 +215,7 @@ export default function QuotePreviewPage() {
               {isInvoice ? "Back to invoices" : "Back to quotes"}
             </Link>
           </Button>
-          {!Number.isNaN(id) && !isInvoice && (
+          {!Number.isNaN(id) && !isLinked && (
             <Button variant="ghost" asChild>
               <Link href={`/sales/quotes/${id}`}>
                 <Pencil className="h-4 w-4" />
@@ -220,7 +223,15 @@ export default function QuotePreviewPage() {
               </Link>
             </Button>
           )}
-          {!isInvoice && canConvert ? (
+          {isLinked && !isInvoice && quote?.invoice_id ? (
+            <Button variant="ghost" asChild>
+              <Link href={`/accounts/invoices/${quote.invoice_id}`}>
+                <Receipt className="h-4 w-4" />
+                Draft invoice {quote.invoice_number}
+              </Link>
+            </Button>
+          ) : null}
+          {!isLinked && canConvert ? (
             <Button
               onClick={handleConvertToInvoice}
               disabled={!quote || converting}
@@ -295,6 +306,8 @@ export default function QuotePreviewPage() {
         <div className="py-16 text-center text-sm text-muted-foreground">
           Loading {isInvoice ? "invoice" : "quotation"}...
         </div>
+      ) : issuedInvoice ? (
+        <InvoicePreview invoice={issuedInvoice} settings={settings} />
       ) : quote ? (
         <QuotePreview quote={quote} settings={settings} />
       ) : null}
