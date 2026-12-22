@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { usePermission } from "@/hooks/use-permission";
 import {
+  invoiceLockState,
   invoicesApi,
   quotesApi,
   type Invoice,
@@ -64,9 +65,10 @@ function expiryFromQuoteDate(value?: string | null) {
   return date.toISOString().slice(0, 10);
 }
 
-function normalizeInvoiceStatus(status?: string | null): "draft" | "sent" {
+function normalizeInvoiceStatus(status?: string | null): "draft" | "sent" | "void" {
   const value = String(status || "").trim().toLowerCase();
   if (!value || value === "draft") return "draft";
+  if (value === "void") return "void";
   return "sent";
 }
 
@@ -195,7 +197,8 @@ export default function QuotesPage() {
   };
 
   const openInvoicePreview = (invoice: Invoice) => {
-    if (invoice.quote_id) {
+    // The quote screen shows the invoice only once it has been sent.
+    if (invoice.quote_id && normalizeInvoiceStatus(invoice.status) === "sent") {
       router.push(`/sales/quotes/${invoice.quote_id}/preview`);
       return;
     }
@@ -438,6 +441,8 @@ export default function QuotesPage() {
                     <TableBody>
                       {invoices.map((row) => {
                         const status = normalizeInvoiceStatus(row.status);
+                        const lockState = invoiceLockState(row);
+                        const editable = lockState === "draft" || lockState === "zoho";
                         return (
                           <TableRow key={row.id} className="hover:bg-muted/30">
                             <TableCell className="font-medium tracking-tight">
@@ -454,13 +459,20 @@ export default function QuotesPage() {
                                 className={cn(
                                   status === "sent"
                                     ? "border-blue-200 bg-blue-50 text-blue-800"
-                                    : "border-border bg-muted text-muted-foreground",
+                                    : status === "void"
+                                      ? "border-red-200 bg-red-50 text-red-700"
+                                      : "border-border bg-muted text-muted-foreground",
                                 )}
                               >
-                                {status === "sent" ? "Sent" : "Draft"}
+                                {status === "sent" ? "Sent" : status === "void" ? "Void" : "Draft"}
                               </Badge>
                             </TableCell>
-                            <TableCell className="text-right font-medium tabular-nums">
+                            <TableCell
+                              className={cn(
+                                "text-right font-medium tabular-nums",
+                                status === "void" && "text-muted-foreground line-through",
+                              )}
+                            >
                               {money(Number(row.total || 0))}
                             </TableCell>
                             <TableCell>
@@ -474,7 +486,7 @@ export default function QuotesPage() {
                                 >
                                   <Eye className="h-4 w-4" />
                                 </Button>
-                                {canUpdateInvoices && (
+                                {canUpdateInvoices && editable && (
                                   <Button
                                     variant="outline"
                                     size="sm"
@@ -487,7 +499,7 @@ export default function QuotesPage() {
                                     <Pencil className="h-4 w-4" />
                                   </Button>
                                 )}
-                                {canUpdateInvoices && (
+                                {canUpdateInvoices && lockState !== "void" && (
                                   <Button
                                     variant="outline"
                                     size="sm"
@@ -499,7 +511,7 @@ export default function QuotesPage() {
                                     <Mail className="h-4 w-4 text-blue-600" />
                                   </Button>
                                 )}
-                                {canDeleteInvoices && (
+                                {canDeleteInvoices && editable && (
                                   <Button
                                     variant="outline"
                                     size="sm"

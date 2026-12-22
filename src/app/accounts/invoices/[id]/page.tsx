@@ -6,14 +6,19 @@ import { useParams, useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { usePermission } from "@/hooks/use-permission";
 import {
+  getApiFieldErrors,
+  invoiceLockState,
   invoicesApi,
   invoiceSettingsApi,
   type Invoice,
   type InvoiceSettings,
 } from "@/lib/api";
 import { InvoicePreview } from "@/components/invoice-preview";
+import { InvoiceHistory } from "@/components/invoice-history";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -22,7 +27,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ArrowLeft, Loader2, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, Loader2, Trash2 } from "lucide-react";
+
+const VOID_REASON_MIN = 3;
+const VOID_REASON_MAX = 500;
+
+function formatVoidedAt(value: string | null | undefined): string {
+  if (!value) return "";
+  const date = new Date(value.includes("T") ? value : value.replace(" ", "T"));
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export default function InvoiceDetailPage() {
   const params = useParams();
@@ -33,8 +54,13 @@ export default function InvoiceDetailPage() {
   const [settings, setSettings] = useState<InvoiceSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
+  const [voidReason, setVoidReason] = useState("");
+  const [voidError, setVoidError] = useState<string | null>(null);
+  const [voiding, setVoiding] = useState(false);
 
   const id = typeof params.id === "string" ? parseInt(params.id, 10) : NaN;
 
@@ -71,11 +97,33 @@ export default function InvoiceDetailPage() {
     try {
       await invoicesApi.delete(invoice.id);
       router.push("/accounts/invoices");
-    } catch {
-      setError("Failed to delete invoice");
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Failed to delete invoice");
       setDeleteOpen(false);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const trimmedReason = voidReason.trim();
+  const reasonValid =
+    trimmedReason.length >= VOID_REASON_MIN && trimmedReason.length <= VOID_REASON_MAX;
+
+  const handleVoid = async () => {
+    if (!invoice || !reasonValid || voiding) return;
+    setVoiding(true);
+    setVoidError(null);
+    try {
+      const updated = await invoicesApi.void(invoice.id, trimmedReason);
+      setInvoice(updated);
+      setVoidOpen(false);
+      setVoidReason("");
+      setActionError(null);
+    } catch (e) {
+      const fields = getApiFieldErrors(e);
+      setVoidError(fields.reason || (e instanceof Error ? e.message : "Failed to void invoice"));
+    } finally {
+      setVoiding(false);
     }
   };
 
@@ -102,6 +150,10 @@ export default function InvoiceDetailPage() {
     );
   }
 
+  const lockState = invoiceLockState(invoice);
+  const canDelete = can("invoices.delete") && (lockState === "draft" || lockState === "zoho");
+  const canVoid = can("invoices.void") && lockState === "sent";
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <div className="mx-auto max-w-4xl px-4 py-8">
@@ -114,28 +166,81 @@ export default function InvoiceDetailPage() {
           </Link>
           <div className="flex items-center justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-bold">{invoice.invoice_number}</h1>
+              <h1 className="flex items-center gap-2 text-2xl font-bold">
+                {invoice.invoice_number}
+                {lockState === "void" && (
+                  <span className="rounded border border-destructive/40 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-destructive">
+                    Void
+                  </span>
+                )}
+              </h1>
               <p className="mt-1 text-muted-foreground">{invoice.customer_name}</p>
             </div>
-            {can("invoices.delete") && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-destructive hover:text-destructive"
-                onClick={() => setDeleteOpen(true)}
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Delete
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              {canVoid && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-destructive hover:text-destructive"
+                  onClick={() => {
+                    setVoidError(null);
+                    setVoidOpen(true);
+                  }}
+                >
+                  <Ban className="mr-2 h-4 w-4" />
+                  Void
+                </Button>
+              )}
+              {canDelete && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-destructive hover:text-destructive"
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </Button>
+              )}
+            </div>
           </div>
         </div>
+
+        {actionError && (
+          <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+            {actionError}
+          </div>
+        )}
+
+        {lockState === "void" && (
+          <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
+            <p className="font-medium text-destructive">This invoice is void.</p>
+            {invoice.void_reason && <p className="mt-1">Reason: {invoice.void_reason}</p>}
+            {(invoice.voided_by_name || invoice.voided_at) && (
+              <p className="mt-1 text-muted-foreground">
+                Voided
+                {invoice.voided_by_name ? ` by ${invoice.voided_by_name}` : ""}
+                {invoice.voided_at ? ` on ${formatVoidedAt(invoice.voided_at)}` : ""}
+              </p>
+            )}
+          </div>
+        )}
+        {lockState === "sent" && (
+          <p className="mb-4 text-sm text-muted-foreground">
+            This invoice has been sent and can no longer be edited or deleted.
+            {can("invoices.void") ? " Void it to cancel it." : " An owner can void it."}
+          </p>
+        )}
 
         <Card>
           <CardContent className="pt-6">
             <InvoicePreview invoice={invoice} settings={settings} />
           </CardContent>
         </Card>
+
+        <div className="mt-6">
+          <InvoiceHistory invoiceId={invoice.id} refreshKey={invoice.status} />
+        </div>
 
         <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
           <DialogContent>
@@ -160,6 +265,42 @@ export default function InvoiceDetailPage() {
                 disabled={deleting}
               >
                 {deleting ? "Deleting…" : "Delete"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={voidOpen} onOpenChange={(open) => !voiding && setVoidOpen(open)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Void {invoice.invoice_number}</DialogTitle>
+              <DialogDescription>
+                The invoice keeps its number and amounts but no longer counts as
+                revenue or money owed. A linked quote can be converted again.
+                This cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="void-reason">Reason</Label>
+              <Textarea
+                id="void-reason"
+                rows={3}
+                maxLength={VOID_REASON_MAX}
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                placeholder="Why is this invoice being voided?"
+              />
+              <p className="text-xs text-muted-foreground">
+                {VOID_REASON_MIN}–{VOID_REASON_MAX} characters ({trimmedReason.length})
+              </p>
+              {voidError && <p className="text-sm text-destructive">{voidError}</p>}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setVoidOpen(false)} disabled={voiding}>
+                Cancel
+              </Button>
+              <Button variant="destructive" onClick={handleVoid} disabled={voiding || !reasonValid}>
+                {voiding ? "Voiding…" : "Void invoice"}
               </Button>
             </DialogFooter>
           </DialogContent>

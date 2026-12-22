@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { usePermission } from "@/hooks/use-permission";
@@ -25,6 +26,7 @@ import {
   companiesApi,
   getApiFieldErrors,
   hsnCodesApi,
+  invoiceLockState,
   invoiceSettingsApi,
   invoicesApi,
   productCategoriesApi,
@@ -328,8 +330,12 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   const isEdit = typeof invoiceId === "number" && !Number.isNaN(invoiceId);
   const listHref = "/sales/quotes?tab=invoices";
   const can = usePermission();
-  const canSave = isEdit ? can("invoices.update") : can("invoices.create");
+  const lockState = loadedInvoice ? invoiceLockState(loadedInvoice) : "draft";
+  const readOnly = isEdit && (lockState === "sent" || lockState === "void");
+  const canSave = !readOnly && (isEdit ? can("invoices.update") : can("invoices.create"));
   const canSend = canSave && can("invoices.update");
+  /** Reused while the payload is unchanged, so a retried create cannot duplicate. */
+  const createAttempt = useRef<{ payload: string; key: string } | null>(null);
 
   useEffect(() => {
     setTitle(isEdit ? "Edit Invoice" : "New Invoice");
@@ -671,13 +677,20 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       })),
     };
 
+    if (saving !== null) return;
     setSaving(status);
     setError(null);
     try {
-      const saved =
-        isEdit && invoiceId
-          ? await invoicesApi.update(invoiceId, payload)
-          : await invoicesApi.create(payload);
+      let saved: Invoice;
+      if (isEdit && invoiceId) {
+        saved = await invoicesApi.update(invoiceId, payload);
+      } else {
+        const payloadJson = JSON.stringify(payload);
+        if (createAttempt.current?.payload !== payloadJson) {
+          createAttempt.current = { payload: payloadJson, key: crypto.randomUUID() };
+        }
+        saved = await invoicesApi.create(payload, createAttempt.current.key);
+      }
 
       if (status === "sent") {
         try {
@@ -710,6 +723,19 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       {error && (
         <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
           {error}
+        </div>
+      )}
+      {readOnly && invoiceId && (
+        <div
+          role="status"
+          className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          {lockState === "void"
+            ? "This invoice is void and can no longer be changed."
+            : "This invoice has been sent and can no longer be changed. Void it from the invoice page instead."}{" "}
+          <Link href={`/accounts/invoices/${invoiceId}`} className="font-medium underline">
+            Open invoice
+          </Link>
         </div>
       )}
 
@@ -1252,6 +1278,10 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                     >
                       {saving === "draft" ? "Saving..." : "Save as Draft"}
                     </Button>
+                  ) : readOnly ? (
+                    <span className="text-sm text-muted-foreground">
+                      {lockState === "void" ? "Void invoices" : "Sent invoices"} are read-only.
+                    </span>
                   ) : (
                     <span className="text-sm text-muted-foreground">
                       You don&apos;t have permission to{" "}
