@@ -118,7 +118,11 @@ export default function QuotePreviewPage() {
     try {
       const result = await quotesApi.convertToInvoice(quote.id);
       setQuote(result.quote);
-      router.replace("/sales/quotes?tab=invoices");
+      router.replace(
+        result.invoice.tax_pending
+          ? `/invoices/${result.invoice.id}/edit`
+          : "/sales/quotes?tab=invoices",
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to convert to invoice",
