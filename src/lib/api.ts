@@ -3432,6 +3432,8 @@ export interface InvoiceItem {
   gst_rate: number;
   cgst_amount?: number;
   sgst_amount?: number;
+  /** Null on legacy invoices and while tax is pending. */
+  igst_amount?: number | null;
   line_total?: number;
 }
 
@@ -3456,7 +3458,16 @@ export interface Invoice {
   subtotal: number;
   cgst_total: number;
   sgst_total: number;
+  /** Null on legacy invoices; null on a version-1 invoice means tax is pending. */
+  igst_total?: number | null;
+  /** Manual line after tax; null when there is none. Included in total. */
+  round_off?: number | null;
   total: number;
+  /** Null: legacy calculation. 1: src/lib/gst-tax.ts. */
+  tax_calc_version?: number | null;
+  /** Seller state the tax was calculated with. */
+  seller_state_code?: string | null;
+  imported_from_zoho?: boolean;
   terms_and_conditions: string;
   authorized_signature: string;
   quote_id?: number | null;
@@ -3480,6 +3491,8 @@ export interface CreateInvoiceInput {
   project_id?: number | null;
   terms_and_conditions?: string;
   authorized_signature?: string;
+  /** Omit to keep the stored value; null or "" clears it. */
+  round_off?: string | number | null;
   items: Array<{
     item_description: string;
     hsn: string;
@@ -3771,11 +3784,11 @@ export const quotesApi = {
     id: number,
   ): Promise<{
     quote: Quote;
-    invoice: { id: number; invoice_number: string; status?: string };
+    invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
   }> => {
     return fetchApi<{
       quote: Quote;
-      invoice: { id: number; invoice_number: string; status?: string };
+      invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
     }>(`/api/quotes/${id}/convert`, {
       method: "POST",
     });

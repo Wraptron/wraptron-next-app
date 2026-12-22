@@ -2,6 +2,12 @@
 
 import type { Invoice, InvoiceSettings } from "@/lib/api";
 import {
+  GST_TAX_CALC_VERSION,
+  supplyTypeFor,
+  taxSummaryRows,
+  type TaxSummaryRow,
+} from "@/lib/gst-tax";
+import {
   Table,
   TableBody,
   TableCell,
@@ -23,6 +29,34 @@ function formatDate(value?: string) {
   return value.slice(0, 10);
 }
 
+/**
+ * Tax rows for the summary. Version-1 invoices show stored amounts per tax
+ * and rate; legacy invoices keep the plain CGST/SGST rows.
+ */
+function invoiceTaxRows(invoice: Invoice): { rows: TaxSummaryRow[]; pending: boolean } {
+  if (Number(invoice.tax_calc_version) !== GST_TAX_CALC_VERSION) {
+    return {
+      rows: [
+        { label: "CGST", amount: Number(invoice.cgst_total || 0) },
+        { label: "SGST", amount: Number(invoice.sgst_total || 0) },
+      ],
+      pending: false,
+    };
+  }
+  const supplyType = supplyTypeFor(invoice.seller_state_code, invoice.place_of_supply_code);
+  if (invoice.igst_total == null || !supplyType) return { rows: [], pending: true };
+  const rows = taxSummaryRows(
+    supplyType,
+    (invoice.items ?? []).map((item) => ({
+      gst_rate: item.gst_rate,
+      cgst: item.cgst_amount,
+      sgst: item.sgst_amount,
+      igst: item.igst_amount,
+    })),
+  );
+  return { rows: rows.length > 0 ? rows : [{ label: "GST", amount: 0 }], pending: false };
+}
+
 export function InvoicePreview({
   invoice,
   settings,
@@ -30,6 +64,7 @@ export function InvoicePreview({
   invoice: Invoice;
   settings?: InvoiceSettings | null;
 }) {
+  const tax = invoiceTaxRows(invoice);
   return (
     <div className="space-y-4 text-sm">
       <div className="flex justify-between gap-4">
@@ -102,14 +137,23 @@ export function InvoicePreview({
           <span>Subtotal</span>
           <span>{money(Number(invoice.subtotal || 0))}</span>
         </div>
-        <div className="flex justify-between">
-          <span>CGST</span>
-          <span>{money(Number(invoice.cgst_total || 0))}</span>
-        </div>
-        <div className="flex justify-between">
-          <span>SGST</span>
-          <span>{money(Number(invoice.sgst_total || 0))}</span>
-        </div>
+        {tax.rows.map((row) => (
+          <div key={row.label} className="flex justify-between">
+            <span>{row.label}</span>
+            <span>{money(row.amount)}</span>
+          </div>
+        ))}
+        {invoice.round_off != null && Number(invoice.round_off) !== 0 && (
+          <div className="flex justify-between">
+            <span>Round Off</span>
+            <span>{money(Number(invoice.round_off))}</span>
+          </div>
+        )}
+        {tax.pending && (
+          <div className="text-xs text-amber-700 dark:text-amber-300">
+            Tax pending: set the seller state and place of supply, then save the invoice.
+          </div>
+        )}
         <div className="flex justify-between font-semibold">
           <span>Total</span>
           <span>{money(Number(invoice.total || 0))}</span>

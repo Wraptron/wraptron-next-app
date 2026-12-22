@@ -14,9 +14,18 @@ import {
   type GstTreatment,
 } from "@/lib/gst";
 import {
+  calculateInvoiceTax,
+  ROUND_OFF_WARNING_LIMIT,
+  roundOffNeedsWarning,
+  roundOffToNearestRupee,
+  taxSummaryRows,
+  type InvoiceTaxResult,
+} from "@/lib/gst-tax";
+import {
   companiesApi,
   getApiFieldErrors,
   hsnCodesApi,
+  invoiceSettingsApi,
   invoicesApi,
   productCategoriesApi,
   productsApi,
@@ -99,6 +108,8 @@ type InvoiceDraft = {
   terms_and_conditions: string;
   customer_notes: string;
   quote_id: number | null;
+  /** "" = no round-off line. */
+  round_off: string;
   items: ItemDraft[];
 };
 
@@ -136,6 +147,7 @@ function blankDraft(): InvoiceDraft {
     terms_and_conditions: "",
     customer_notes: "",
     quote_id: null,
+    round_off: "",
     items: [emptyItem()],
   };
 }
@@ -177,6 +189,7 @@ function invoiceToDraft(invoice: Invoice): InvoiceDraft {
     terms_and_conditions: invoice.terms_and_conditions || "",
     customer_notes: "",
     quote_id: invoice.quote_id ?? null,
+    round_off: invoice.round_off != null ? String(Number(invoice.round_off)) : "",
     items:
       invoice.items && invoice.items.length > 0
         ? invoice.items.map((item) => ({
@@ -306,6 +319,11 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   const [saving, setSaving] = useState<InvoiceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [loadedInvoice, setLoadedInvoice] = useState<Invoice | null>(null);
+  /** undefined while unknown (settings not readable); null when not set. */
+  const [settingsSellerState, setSettingsSellerState] = useState<string | null | undefined>(
+    undefined,
+  );
 
   const isEdit = typeof invoiceId === "number" && !Number.isNaN(invoiceId);
   const listHref = "/sales/quotes?tab=invoices";
@@ -329,7 +347,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       setLoading(true);
       setError(null);
       try {
-        const [companyRes, projectRes, productRes, categoryRes, hsnRes, nextNumber] =
+        const [companyRes, projectRes, productRes, categoryRes, hsnRes, nextNumber, settings] =
           await Promise.all([
             companiesApi
               .getAll({ limit: 1000 })
@@ -341,8 +359,12 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
             isEdit
               ? Promise.resolve(null)
               : invoicesApi.getNextNumber().catch(() => null),
+            invoiceSettingsApi.get().catch(() => undefined),
           ]);
         if (cancelled) return;
+        setSettingsSellerState(
+          settings === undefined ? undefined : settings?.seller_state_code ?? null,
+        );
         setCompanies(companyRes.data);
         setProjects(projectRes.data);
         setProducts(productRes.data ?? []);
@@ -352,6 +374,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
         if (isEdit && invoiceId) {
           const invoice = await invoicesApi.getById(invoiceId);
           if (cancelled) return;
+          setLoadedInvoice(invoice);
           const next = invoiceToDraft(invoice);
           const matched = companyRes.data.find(
             (company) =>
@@ -381,7 +404,16 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
     };
   }, [isEdit, invoiceId]);
 
-  const summary = useMemo(() => {
+  // Mirrors PUT /invoices/:id: invoices saved before GST calculation keep the
+  // old calculation, unless a draft (not imported from Zoho) gets a place of supply.
+  const legacyMode =
+    loadedInvoice !== null &&
+    loadedInvoice.tax_calc_version == null &&
+    (loadedInvoice.status !== "draft" ||
+      !!loadedInvoice.imported_from_zoho ||
+      !draft.place_of_supply_code);
+
+  const legacySummary = useMemo(() => {
     let subtotal = 0;
     let cgst = 0;
     let sgst = 0;
@@ -392,14 +424,115 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       cgst += gstAmount / 2;
       sgst += gstAmount / 2;
     }
-    return {
-      subtotal,
-      cgst,
-      sgst,
-      tax: cgst + sgst,
-      total: subtotal + cgst + sgst,
-    };
+    return { subtotal, cgst, sgst, total: subtotal + cgst + sgst };
   }, [draft.items]);
+
+  const sellerStateForTax =
+    loadedInvoice?.seller_state_code ?? settingsSellerState ?? null;
+  const taxInput = useMemo(
+    () => ({
+      seller_state_code: sellerStateForTax,
+      place_of_supply_code: draft.place_of_supply_code,
+      gst_treatment: draft.gst_treatment,
+      items: draft.items.map((item) => ({
+        quantity: item.quantity,
+        rate: item.rate,
+        gst_rate: item.gst_rate,
+      })),
+    }),
+    [sellerStateForTax, draft.place_of_supply_code, draft.gst_treatment, draft.items],
+  );
+  // Without the round-off: the base for the nearest-rupee helper.
+  const taxBeforeRoundOff: InvoiceTaxResult = useMemo(
+    () => calculateInvoiceTax(taxInput),
+    [taxInput],
+  );
+  const tax: InvoiceTaxResult = useMemo(
+    () => calculateInvoiceTax({ ...taxInput, round_off: draft.round_off }),
+    [taxInput, draft.round_off],
+  );
+  const hasRoundOffValue = draft.round_off.trim() !== "";
+  const roundOffWarning = !legacyMode && roundOffNeedsWarning(draft.round_off);
+  const nearestRupeeRoundOff =
+    taxBeforeRoundOff.status === "calculated"
+      ? roundOffToNearestRupee(taxBeforeRoundOff.total)
+      : null;
+  const roundOffStale =
+    hasRoundOffValue &&
+    tax.status === "calculated" &&
+    roundOffToNearestRupee(tax.total) !== 0;
+  const applyNearestRupee = () => {
+    if (nearestRupeeRoundOff === null) return;
+    setDraft((prev) => ({
+      ...prev,
+      round_off: nearestRupeeRoundOff === 0 ? "" : nearestRupeeRoundOff.toFixed(2),
+    }));
+    clearFieldErrors("round_off");
+  };
+  // Without read access to settings the seller state is unknown here; the
+  // server still calculates on save.
+  const sellerStateUnknown =
+    settingsSellerState === undefined && !loadedInvoice?.seller_state_code;
+  const taxPending =
+    !legacyMode &&
+    tax.status === "pending" &&
+    !(tax.reason === "seller_state_missing" && sellerStateUnknown);
+  const lineTaxErrors =
+    !legacyMode && tax.status === "invalid" ? tax.errors : {};
+
+  const summary = useMemo(() => {
+    if (legacyMode) {
+      return {
+        subtotal: legacySummary.subtotal,
+        rows: [
+          { label: "CGST", amount: legacySummary.cgst },
+          { label: "SGST", amount: legacySummary.sgst },
+        ],
+        total: legacySummary.total as number | null,
+        note: null as string | null,
+      };
+    }
+    if (tax.status === "calculated") {
+      const rows = taxSummaryRows(
+        tax.supply_type,
+        tax.lines.map((line) => ({
+          gst_rate: line.gst_rate,
+          cgst: line.cgst,
+          sgst: line.sgst,
+          igst: line.igst,
+        })),
+      );
+      return {
+        subtotal: tax.subtotal,
+        rows: rows.length > 0 ? rows : [{ label: "GST", amount: 0 }],
+        total: tax.total as number | null,
+        note: null,
+      };
+    }
+    if (tax.status === "pending") {
+      return {
+        subtotal: tax.subtotal,
+        rows: [],
+        total: tax.total as number | null,
+        note: taxPending ? tax.message : "Tax is calculated when you save.",
+      };
+    }
+    return {
+      subtotal: legacySummary.subtotal,
+      rows: [],
+      total: null,
+      note:
+        tax.status === "blocked"
+          ? tax.message
+          : tax.errors.round_off ?? "Fix the GST rate on the highlighted items.",
+    };
+  }, [legacyMode, legacySummary, tax, taxPending]);
+
+  const lineDisplayAmount = (item: ItemDraft, idx: number) =>
+    !legacyMode &&
+    (taxBeforeRoundOff.status === "calculated" || taxBeforeRoundOff.status === "pending")
+      ? taxBeforeRoundOff.lines[idx]?.amount ?? 0
+      : lineAmount(item);
 
   const categoryNameFor = (product: Product) =>
     product.category_name?.trim() ||
@@ -494,6 +627,22 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       setError("Please fix the highlighted GST fields");
       return;
     }
+    if (!legacyMode) {
+      if (tax.status === "blocked") {
+        setFieldErrors({ gst_treatment: tax.message });
+        setError(tax.message);
+        return;
+      }
+      if (tax.status === "invalid") {
+        setFieldErrors(tax.errors);
+        setError(Object.values(tax.errors)[0]);
+        return;
+      }
+      if (status === "sent" && taxPending && tax.status === "pending") {
+        setError(tax.message);
+        return;
+      }
+    }
 
     const payload: CreateInvoiceInput = {
       customer_name: customerName,
@@ -512,6 +661,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       project_id: draft.project_id ? Number(draft.project_id) : null,
       terms_and_conditions: draft.terms_and_conditions.trim(),
       authorized_signature: "",
+      ...(legacyMode ? {} : { round_off: draft.round_off.trim() || null }),
       items: items.map((item) => ({
         item_description: item.item_description.trim(),
         hsn: item.hsn.trim(),
@@ -898,10 +1048,21 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                               }
                               placeholder="HSN tax"
                               className="bg-muted"
+                              aria-invalid={
+                                !!(lineTaxErrors[`items.${idx}.gst_rate`] ||
+                                  fieldErrors[`items.${idx}.gst_rate`])
+                              }
+                            />
+                            <GstFieldError
+                              id={`invoice-item-${idx}-gst-rate`}
+                              message={
+                                lineTaxErrors[`items.${idx}.gst_rate`] ||
+                                fieldErrors[`items.${idx}.gst_rate`]
+                              }
                             />
                           </TableCell>
                           <TableCell className="pt-3 text-right align-top text-sm font-medium tabular-nums">
-                            {money(lineAmount(item))}
+                            {money(lineDisplayAmount(item, idx))}
                           </TableCell>
                           <TableCell className="align-top">
                             <Button
@@ -969,18 +1130,96 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                         {money(summary.subtotal)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span>CGST</span>
-                      <span className="tabular-nums">{money(summary.cgst)}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span>SGST</span>
-                      <span className="tabular-nums">{money(summary.sgst)}</span>
-                    </div>
+                    {summary.rows.map((row) => (
+                      <div key={row.label} className="flex items-center justify-between">
+                        <span>{row.label}</span>
+                        <span className="tabular-nums">{money(row.amount)}</span>
+                      </div>
+                    ))}
+                    {!legacyMode && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label htmlFor="invoice-round-off" className="text-sm font-normal">
+                            Round off
+                          </Label>
+                          <Input
+                            id="invoice-round-off"
+                            className="h-8 w-28 text-right tabular-nums"
+                            type="number"
+                            step="0.01"
+                            placeholder="0.00"
+                            value={draft.round_off}
+                            aria-invalid={!!(fieldErrors.round_off || lineTaxErrors.round_off)}
+                            aria-describedby={
+                              fieldErrors.round_off ? "invoice-round-off-error" : undefined
+                            }
+                            onChange={(e) => {
+                              setDraft((prev) => ({ ...prev, round_off: e.target.value }));
+                              clearFieldErrors("round_off");
+                            }}
+                          />
+                        </div>
+                        <div className="flex justify-end">
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 text-xs"
+                            disabled={nearestRupeeRoundOff === null}
+                            title={
+                              nearestRupeeRoundOff === null
+                                ? "Available once tax is calculated"
+                                : undefined
+                            }
+                            onClick={applyNearestRupee}
+                          >
+                            Round to nearest ₹
+                          </Button>
+                        </div>
+                        <GstFieldError
+                          id="invoice-round-off"
+                          message={fieldErrors.round_off}
+                        />
+                        {roundOffWarning && (
+                          <p
+                            role="status"
+                            className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                          >
+                            Round-off is more than ₹{ROUND_OFF_WARNING_LIMIT}. Check that
+                            this amount is intended.
+                          </p>
+                        )}
+                        {roundOffStale && !roundOffWarning && (
+                          <p className="text-xs text-muted-foreground">
+                            The total is no longer a whole rupee. Use &ldquo;Round to
+                            nearest ₹&rdquo; to update the round-off.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {summary.note && (
+                      <p
+                        className={cn(
+                          "rounded-md px-3 py-2 text-xs",
+                          taxPending || tax.status === "blocked" || tax.status === "invalid"
+                            ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {summary.note}
+                      </p>
+                    )}
+                    {legacyMode && isEdit && (
+                      <p className="text-xs text-muted-foreground">
+                        This invoice keeps the tax calculation it was created with.
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center justify-between bg-primary px-4 py-3 text-base font-semibold text-primary-foreground">
                     <span>Total (₹)</span>
-                    <span className="tabular-nums">{money(summary.total)}</span>
+                    <span className="tabular-nums">
+                      {summary.total === null ? "—" : money(summary.total)}
+                    </span>
                   </div>
                 </div>
                 <div className="space-y-2 rounded-xl border bg-muted/15 p-4">
@@ -1022,7 +1261,8 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                   {canSend && (
                     <Button
                       type="button"
-                      disabled={saving !== null}
+                      disabled={saving !== null || taxPending}
+                      title={taxPending && tax.status === "pending" ? tax.message : undefined}
                       onClick={() => onSave("sent")}
                     >
                       {saving === "sent" ? "Sending..." : "Save and Send"}
