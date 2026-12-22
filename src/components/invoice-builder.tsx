@@ -4,8 +4,18 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { usePermission } from "@/hooks/use-permission";
+import { GstFieldError, GstStateSelect, GstTreatmentSelect } from "@/components/gst-fields";
+import {
+  EXPORT_PLACE_OF_SUPPLY,
+  GST_TREATMENT_LABELS,
+  isGstTreatment,
+  stateLabel,
+  validateInvoiceGst,
+  type GstTreatment,
+} from "@/lib/gst";
 import {
   companiesApi,
+  getApiFieldErrors,
   hsnCodesApi,
   invoicesApi,
   productCategoriesApi,
@@ -78,7 +88,10 @@ type InvoiceDraft = {
   customer_name: string;
   customer_address: string;
   customer_gst: string;
+  /** Free-text value saved before place-of-supply codes existed. */
   place_of_supply: string;
+  place_of_supply_code: string | null;
+  gst_treatment: GstTreatment | null;
   invoice_number: string;
   invoice_date: string;
   due_date: string;
@@ -114,6 +127,8 @@ function blankDraft(): InvoiceDraft {
     customer_address: "",
     customer_gst: "",
     place_of_supply: "",
+    place_of_supply_code: null,
+    gst_treatment: null,
     invoice_number: "",
     invoice_date: new Date().toISOString().slice(0, 10),
     due_date: addDays(new Date().toISOString().slice(0, 10), 30),
@@ -136,6 +151,14 @@ function companyAddress(company: Company) {
     .join(", ");
 }
 
+/** GST treatment and place of supply implied by the bill-to company. */
+function companyGstDefaults(company: Company | undefined) {
+  const treatment = isGstTreatment(company?.gst_treatment) ? company.gst_treatment : null;
+  const code =
+    treatment === "export" ? EXPORT_PLACE_OF_SUPPLY.code : company?.state_code ?? null;
+  return { gst_treatment: treatment, place_of_supply_code: code };
+}
+
 function invoiceToDraft(invoice: Invoice): InvoiceDraft {
   return {
     company_id: "",
@@ -143,6 +166,8 @@ function invoiceToDraft(invoice: Invoice): InvoiceDraft {
     customer_address: invoice.customer_address || "",
     customer_gst: invoice.customer_gst || "",
     place_of_supply: invoice.place_of_supply || "",
+    place_of_supply_code: invoice.place_of_supply_code ?? null,
+    gst_treatment: isGstTreatment(invoice.gst_treatment) ? invoice.gst_treatment : null,
     invoice_number: invoice.invoice_number || "",
     invoice_date: invoice.invoice_date?.slice(0, 10) || "",
     due_date:
@@ -280,6 +305,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<InvoiceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const isEdit = typeof invoiceId === "number" && !Number.isNaN(invoiceId);
   const listHref = "/sales/quotes?tab=invoices";
@@ -411,6 +437,31 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
     });
   };
 
+  const selectedCompany = companies.find(
+    (c) => String(c.company_id) === draft.company_id,
+  );
+  const companyTreatment = companyGstDefaults(selectedCompany).gst_treatment;
+  const treatmentLocked =
+    companyTreatment !== null && draft.gst_treatment === companyTreatment;
+
+  const clearFieldErrors = (...keys: string[]) => {
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      for (const key of keys) delete next[key];
+      return next;
+    });
+  };
+
+  const setTreatment = (treatment: GstTreatment | null) => {
+    setDraft((prev) => {
+      let code = prev.place_of_supply_code;
+      if (treatment === "export") code = EXPORT_PLACE_OF_SUPPLY.code;
+      else if (code === EXPORT_PLACE_OF_SUPPLY.code) code = null;
+      return { ...prev, gst_treatment: treatment, place_of_supply_code: code };
+    });
+    clearFieldErrors("gst_treatment", "place_of_supply_code", "customer_gst");
+  };
+
   const onSave = async (status: InvoiceStatus) => {
     const company = companies.find(
       (c) => String(c.company_id) === draft.company_id,
@@ -432,15 +483,30 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       return;
     }
 
+    const customerGst = draft.customer_gst.trim() || company?.tax_id?.trim() || "";
+    const gstErrors = validateInvoiceGst({
+      gst_treatment: draft.gst_treatment,
+      place_of_supply_code: draft.place_of_supply_code,
+      customer_gst: customerGst,
+    });
+    setFieldErrors(gstErrors);
+    if (Object.keys(gstErrors).length > 0) {
+      setError("Please fix the highlighted GST fields");
+      return;
+    }
+
     const payload: CreateInvoiceInput = {
       customer_name: customerName,
       customer_address:
         draft.customer_address.trim() ||
         (company ? companyAddress(company) : ""),
-      customer_gst:
-        draft.customer_gst.trim() || company?.tax_id?.trim() || "",
+      customer_gst: customerGst,
       payment_terms: "Net 30",
-      place_of_supply: draft.place_of_supply.trim(),
+      place_of_supply: draft.place_of_supply_code
+        ? stateLabel(draft.place_of_supply_code)
+        : draft.place_of_supply.trim(),
+      place_of_supply_code: draft.place_of_supply_code,
+      gst_treatment: draft.gst_treatment,
       invoice_date: draft.invoice_date || undefined,
       due_date: draft.due_date || undefined,
       project_id: draft.project_id ? Number(draft.project_id) : null,
@@ -481,6 +547,8 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
 
       router.push(listHref);
     } catch (e) {
+      const serverFieldErrors = getApiFieldErrors(e);
+      setFieldErrors(serverFieldErrors);
       setError(e instanceof Error ? e.message : "Failed to save invoice");
     } finally {
       setSaving(null);
@@ -549,7 +617,9 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                           ? companyAddress(company)
                           : prev.customer_address,
                         customer_gst: company?.tax_id?.trim() || prev.customer_gst,
+                        ...companyGstDefaults(company),
                       }));
+                      clearFieldErrors("gst_treatment", "place_of_supply_code", "customer_gst");
                     }}
                   >
                     <SelectTrigger className="h-9 w-full">
@@ -635,28 +705,92 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                   </FieldRow>
                 </div>
 
-                <FieldRow label="Place of Supply">
-                  <Input
-                    value={draft.place_of_supply}
-                    placeholder="Tamil Nadu (33)"
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        place_of_supply: e.target.value,
-                      }))
+                <FieldRow label="GST Treatment">
+                  {treatmentLocked && companyTreatment ? (
+                    <div className="flex h-9 items-center text-sm">
+                      {GST_TREATMENT_LABELS[companyTreatment]}
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        (from company)
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <GstTreatmentSelect
+                        id="invoice-gst-treatment"
+                        label=""
+                        value={draft.gst_treatment}
+                        onChange={setTreatment}
+                        error={fieldErrors.gst_treatment}
+                        allowEmpty
+                      />
+                      {selectedCompany && !companyTreatment && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          This company has no GST details yet. Add them on the
+                          company to fill this in automatically.
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {treatmentLocked && (
+                    <GstFieldError
+                      id="invoice-gst-treatment"
+                      message={fieldErrors.gst_treatment}
+                    />
+                  )}
+                </FieldRow>
+
+                <FieldRow
+                  label="Place of Supply"
+                  required={draft.gst_treatment !== null}
+                >
+                  <GstStateSelect
+                    id="invoice-place-of-supply"
+                    label=""
+                    value={draft.place_of_supply_code}
+                    includeExport={draft.gst_treatment === "export"}
+                    disabled={draft.gst_treatment === "export"}
+                    allowEmpty={draft.gst_treatment === null}
+                    placeholder="Select place of supply"
+                    error={fieldErrors.place_of_supply_code}
+                    hint={
+                      draft.gst_treatment === "export"
+                        ? "Export invoices are supplied outside India."
+                        : !draft.place_of_supply_code && draft.place_of_supply
+                          ? `Previously saved as "${draft.place_of_supply}". Choose a state to replace it.`
+                          : undefined
                     }
+                    onChange={(code) => {
+                      setDraft((prev) => ({ ...prev, place_of_supply_code: code }));
+                      clearFieldErrors("place_of_supply_code");
+                    }}
                   />
                 </FieldRow>
 
-                <FieldRow label="Customer GST">
+                <FieldRow
+                  label="Customer GSTIN"
+                  required={
+                    draft.gst_treatment === "registered" ||
+                    draft.gst_treatment === "sez"
+                  }
+                >
                   <Input
                     value={draft.customer_gst}
-                    onChange={(e) =>
+                    className="font-mono"
+                    aria-invalid={!!fieldErrors.customer_gst}
+                    aria-describedby={
+                      fieldErrors.customer_gst ? "invoice-customer-gst-error" : undefined
+                    }
+                    onChange={(e) => {
                       setDraft((prev) => ({
                         ...prev,
                         customer_gst: e.target.value,
-                      }))
-                    }
+                      }));
+                      clearFieldErrors("customer_gst");
+                    }}
+                  />
+                  <GstFieldError
+                    id="invoice-customer-gst"
+                    message={fieldErrors.customer_gst}
                   />
                 </FieldRow>
               </section>

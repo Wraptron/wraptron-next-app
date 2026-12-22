@@ -536,7 +536,7 @@ export default function CompaniesPage() {
         renderCompanies("card")}
 
       <Dialog open={formDialogOpen} onOpenChange={setFormDialogOpen}>
-        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
               {editingCompany ? "Edit Company" : "New Company"}
