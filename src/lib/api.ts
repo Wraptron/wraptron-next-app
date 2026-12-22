@@ -1,3 +1,5 @@
+import type { GstTreatment } from "./gst";
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export class ApiError extends Error {
@@ -15,6 +17,18 @@ export function isGitHubTokenError(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
   const data = err.data as { code?: string; github_status?: number } | undefined;
   return data?.code === "github_api_error" && data.github_status === 401;
+}
+
+/** Field-level validation errors (`{ fields: { name: message } }`) from a 400. */
+export function getApiFieldErrors(err: unknown): Record<string, string> {
+  if (!(err instanceof ApiError) || err.status !== 400) return {};
+  const fields = (err.data as { fields?: unknown } | undefined)?.fields;
+  if (!fields || typeof fields !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return out;
 }
 
 export function getApiErrorMessage(err: unknown, fallback: string): string {
@@ -1116,6 +1130,8 @@ export interface Customer {
   contact_id?: number;
   signup_type?: string;
   gst_registration_type?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   portal_access?: boolean;
   website?: string;
   country?: string;
@@ -1154,6 +1170,8 @@ export interface CreateCustomerInput {
   contact_ids?: number[];
   signup_type?: string;
   gst_registration_type?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   portal_access?: boolean;
   website?: string;
   country?: string;
@@ -2340,7 +2358,10 @@ export interface Company {
   state?: string;
   country?: string;
   postal_code?: string;
+  /** Holds the GSTIN for registered and SEZ companies. */
   tax_id?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   notes?: string;
   status: string;
   rating?: number;
@@ -2371,6 +2392,8 @@ export interface CreateCompanyInput {
   country?: string;
   postal_code?: string;
   tax_id?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   notes?: string;
   status?: string;
   rating?: number;
@@ -3391,6 +3414,8 @@ export interface InvoiceSettings {
   company_name: string;
   company_address: string;
   company_gst: string;
+  /** Two-digit GST state code of the seller; null until set. */
+  seller_state_code?: string | null;
   company_logo_url?: string;
   created_at: string;
   updated_at: string;
@@ -3421,6 +3446,9 @@ export interface Invoice {
   customer_gst: string;
   payment_terms: string;
   place_of_supply: string;
+  place_of_supply_code?: string | null;
+  /** GST treatment snapshot taken when the invoice was saved. */
+  gst_treatment?: GstTreatment | null;
   invoice_date: string;
   due_date?: string;
   status?: string | null;
@@ -3445,6 +3473,8 @@ export interface CreateInvoiceInput {
   customer_gst: string;
   payment_terms?: string;
   place_of_supply?: string;
+  place_of_supply_code?: string | null;
+  gst_treatment?: GstTreatment | null;
   invoice_date?: string;
   due_date?: string;
   project_id?: number | null;
@@ -3584,6 +3614,7 @@ export const invoiceSettingsApi = {
     company_address: string;
     company_gst: string;
     company_logo_url?: string;
+    seller_state_code?: string | null;
   }): Promise<InvoiceSettings> => {
     return fetchApi<InvoiceSettings>("/api/invoice-settings", {
       method: "PUT",
