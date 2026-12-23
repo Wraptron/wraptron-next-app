@@ -500,6 +500,12 @@ export const ACCOUNTS_MENU_ITEMS: MenuItem[] = [
     mobilePriority: 3,
   },
   {
+    id: "vendors",
+    label: "Vendors",
+    icon: Store,
+    href: "/accounts/vendors",
+  },
+  {
     id: "chart-of-accounts",
     label: "Chart of Accounts",
     icon: BookOpen,
