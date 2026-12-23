@@ -874,7 +874,7 @@ export function AccountsDashboard() {
           </h1>
           <p className="text-sm text-muted-foreground max-w-2xl">
             Profit and loss and cash flow statements from invoices and expense
-            bills synced from Zoho Books.
+            bills. Draft and void bills are not counted as expenses.
           </p>
         </div>
         <Button asChild variant="outline" size="sm" className="shrink-0">

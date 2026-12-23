@@ -4001,7 +4001,47 @@ export interface BillItem {
   gst_rate?: number;
   cgst_amount?: number;
   sgst_amount?: number;
+  igst_amount?: number | null;
+  /** Null on bills from before the vendor master (Zoho imports and older bills). */
+  itc_eligible?: boolean | null;
   line_total?: number;
+}
+
+/**
+ * legacy: Zoho imports and bills from before the vendor master; keep their old behaviour.
+ * draft: editable and deletable. open: locked, can only be voided. void: final.
+ */
+export type BillLockState = "legacy" | "draft" | "open" | "void";
+
+export interface BillAttachment {
+  id: number;
+  file_name: string;
+  content_type: string;
+  byte_size: number;
+  created_at: string;
+  uploaded_by_name: string | null;
+}
+
+export type BillEventType =
+  | "created"
+  | "edited"
+  | "opened"
+  | "voided"
+  | "draft_deleted"
+  | "deleted"
+  | "attachment_added"
+  | "attachment_removed";
+
+export interface BillEvent {
+  id: number;
+  bill_id: number;
+  bill_number: string | null;
+  event_type: BillEventType;
+  actor_user_id: number | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  occurred_at: string;
+  details: Record<string, unknown>;
 }
 
 export interface Bill {
@@ -4009,11 +4049,16 @@ export interface Bill {
   /** Creator; null once that user has been deleted. */
   user_id: number | null;
   bill_number: string;
+  vendor_id?: number | null;
+  vendor_bill_number?: string | null;
   vendor_name: string;
   vendor_address: string;
   vendor_gst: string;
+  vendor_state_code?: string | null;
+  gst_treatment?: GstTreatment | null;
   payment_terms: string;
   place_of_supply: string;
+  place_of_supply_code?: string | null;
   bill_date: string;
   due_date?: string;
   status?: string | null;
@@ -4021,30 +4066,93 @@ export interface Bill {
   subtotal: number;
   cgst_total: number;
   sgst_total: number;
+  /** Null on legacy bills, and on drafts whose tax isn't calculated yet. */
+  igst_total?: number | null;
+  round_off?: number | null;
   total: number;
+  reverse_charge?: boolean | null;
+  tax_calc_version?: number | null;
+  voided_at?: string | null;
+  void_reason?: string | null;
   zoho_bill_id?: string | null;
   created_at: string;
   updated_at: string;
+  lock_state?: BillLockState;
+  /** Why tax isn't calculated yet; only returned by create and update. */
+  tax_pending?: string | null;
   items?: BillItem[];
+  attachments?: BillAttachment[];
 }
 
 export interface CreateBillInput {
-  vendor_name: string;
-  vendor_address: string;
-  vendor_gst: string;
-  payment_terms?: string;
-  place_of_supply?: string;
+  vendor_id: number;
+  vendor_bill_number?: string | null;
   bill_date?: string;
-  due_date?: string;
-  zoho_vendor_id?: string;
+  due_date?: string | null;
+  place_of_supply_code?: string | null;
+  reverse_charge?: boolean;
+  round_off?: number | string | null;
   items: Array<{
     item_description: string;
     hsn: string;
-    quantity: number;
-    rate: number;
-    gst_rate: number;
+    quantity: number | string;
+    rate: number | string;
+    gst_rate: number | string;
+    itc_eligible?: boolean;
   }>;
 }
+
+export interface Vendor {
+  id: number;
+  name: string;
+  gst_treatment: GstTreatment;
+  gstin: string | null;
+  state_code: string | null;
+  contact_person: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  payment_terms_days: number | null;
+  is_active: boolean;
+  bill_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VendorInput {
+  name: string;
+  gst_treatment: GstTreatment;
+  gstin?: string | null;
+  state_code?: string | null;
+  contact_person?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  payment_terms_days?: number | null;
+  is_active?: boolean;
+}
+
+export const vendorsApi = {
+  getAll: async (params?: { search?: string; include_inactive?: boolean }): Promise<{ data: Vendor[] }> => {
+    const searchParams = new URLSearchParams();
+    if (params?.search) searchParams.set("search", params.search);
+    if (params?.include_inactive) searchParams.set("include_inactive", "true");
+    const query = searchParams.toString();
+    return fetchApi<{ data: Vendor[] }>(`/api/vendors${query ? `?${query}` : ""}`);
+  },
+  getById: async (id: number): Promise<Vendor> => {
+    return fetchApi<Vendor>(`/api/vendors/${id}`);
+  },
+  create: async (data: VendorInput): Promise<Vendor> => {
+    return fetchApi<Vendor>("/api/vendors", { method: "POST", body: JSON.stringify(data) });
+  },
+  update: async (id: number, data: VendorInput): Promise<Vendor> => {
+    return fetchApi<Vendor>(`/api/vendors/${id}`, { method: "PUT", body: JSON.stringify(data) });
+  },
+  delete: async (id: number): Promise<void> => {
+    return fetchApi<void>(`/api/vendors/${id}`, { method: "DELETE" });
+  },
+};
 
 export interface BillZohoSyncResult {
   synced: boolean;
@@ -4075,11 +4183,55 @@ export const billsApi = {
   getById: async (id: number): Promise<Bill> => {
     return fetchApi<Bill>(`/api/bills/${id}`);
   },
-  create: async (data: CreateBillInput): Promise<CreateBillResponse> => {
-    return fetchApi<CreateBillResponse>("/api/bills", {
+  create: async (data: CreateBillInput, idempotencyKey?: string): Promise<Bill> => {
+    return fetchApi<Bill>("/api/bills", {
       method: "POST",
       body: JSON.stringify(data),
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
+  },
+  update: async (id: number, data: CreateBillInput): Promise<Bill> => {
+    return fetchApi<Bill>(`/api/bills/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+  open: async (id: number): Promise<Bill> => {
+    return fetchApi<Bill>(`/api/bills/${id}/open`, { method: "POST" });
+  },
+  void: async (id: number, reason: string): Promise<Bill> => {
+    return fetchApi<Bill>(`/api/bills/${id}/void`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+  getEvents: async (id: number): Promise<{ data: BillEvent[] }> => {
+    return fetchApi<{ data: BillEvent[] }>(`/api/bills/${id}/events`);
+  },
+  addAttachment: async (
+    id: number,
+    data: { file_name: string; content_type: string; data_base64: string },
+  ): Promise<BillAttachment> => {
+    return fetchApi<BillAttachment>(`/api/bills/${id}/attachments`, {
+      method: "POST",
+      body: JSON.stringify(data),
+      timeoutMs: 120000,
+    });
+  },
+  downloadAttachment: async (id: number, attachmentId: number): Promise<Blob> => {
+    const token = getAuthToken();
+    const activeOrgId = getActiveOrgId();
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (activeOrgId != null) headers["X-Organization-Id"] = String(activeOrgId);
+    const res = await fetch(`${API_BASE_URL}/api/bills/${id}/attachments/${attachmentId}`, { headers });
+    if (!res.ok) {
+      throw new ApiError("Failed to download the file", res.status);
+    }
+    return res.blob();
+  },
+  deleteAttachment: async (id: number, attachmentId: number): Promise<void> => {
+    return fetchApi<void>(`/api/bills/${id}/attachments/${attachmentId}`, { method: "DELETE" });
   },
   pushToZoho: async (id: number): Promise<CreateBillResponse> => {
     return fetchApi<CreateBillResponse>(`/api/bills/${id}/push-zoho`, {
