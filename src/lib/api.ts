@@ -3569,13 +3569,44 @@ export interface FinancialReportLine {
   is_header?: boolean;
 }
 
+export interface AccountsMonthlyTrendPoint {
+  /** YYYY-MM */
+  month: string;
+  revenue: number;
+  expenses: number;
+}
+
+export interface AccountsReceivablesAging {
+  days_0_30: number;
+  days_31_60: number;
+  days_over_60: number;
+  /** Unpaid invoices with no invoice date. */
+  undated: number;
+  count_0_30: number;
+  count_31_60: number;
+  count_over_60: number;
+  count_undated: number;
+}
+
 export interface AccountsDashboardData {
   period: AccountsDashboardPeriod;
   revenue: number;
+  expenses: number;
   net_income: number;
   cash_collected: number;
   outstanding_receivables: number;
   invoice_count: number;
+  /** Same elapsed span one period earlier; dates are YYYY-MM-DD, inclusive. */
+  previous_period: {
+    start: string | null;
+    end: string | null;
+    revenue: number;
+    expenses: number;
+  };
+  /** Last 6 calendar months including the current one, oldest first. */
+  monthly_trend: AccountsMonthlyTrendPoint[];
+  /** All unpaid invoices as of today, by days since invoice date. */
+  receivables_aging: AccountsReceivablesAging;
   profit_and_loss: FinancialReportLine[];
   cash_flow: FinancialReportLine[];
 }
