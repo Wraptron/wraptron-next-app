@@ -42,11 +42,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+import { TargetDateStatusLabel } from "@/components/target-date-status-label";
+import { formatProjectDate } from "@/lib/format-date";
+import {
+  buildStatusMetaByName,
+  compareTasksByDefaultOrder,
+  statusWorkflowSortKey,
+} from "@/lib/task-list-order";
 import {
   projectsApi,
   integrationsApi,
   employeesApi,
   taskStatusesApi,
+  getApiErrorMessage,
   WORKFLOW_CATEGORY_LABELS,
   WORKFLOW_CATEGORY_ORDER,
   type Project,
@@ -79,6 +87,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { GitHubIntegration } from "@/components/github-integration";
 import { ProjectFormSheet } from "@/components/project-form-sheet";
+import { mutateResource } from "@/lib/swr";
 import {
   TaskListInlineTitleInput,
   TaskListInlineAddRow,
@@ -88,6 +97,8 @@ import {
   listInlineSelectClassName,
   TASK_PRIORITY_OPTIONS,
 } from "@/components/task-list-add-row";
+import { TaskAssigneeAvatarSelect } from "@/components/task-assignee-avatar-select";
+import { ColumnResizeHandle } from "@/components/column-resize-handle";
 import { GitHubCommitsView } from "@/components/github-commits-view";
 import { ProjectTaskCompletion } from "@/components/project-task-completion";
 import { RequirementsTab } from "@/components/requirements/requirements-tab";
@@ -96,6 +107,13 @@ import {
   TASK_TABLE_COLUMN_LABELS,
   formatTaskTableDate,
 } from "@/lib/task-table-columns";
+import {
+  PROJECT_TASKS_COL_WIDTHS_KEY,
+  PROJECT_TASKS_DEFAULT_COL_WIDTHS,
+  SELECTION_COLUMN_ID,
+  useIsBelowSm,
+  useResizableTableColumns,
+} from "@/lib/resizable-table-columns";
 import { usePageTitle } from "@/contexts/page-title-context";
 import {
   ArrowLeft,
@@ -119,10 +137,8 @@ import {
   ArrowDown,
   ArrowUpDown,
   Filter,
-  Calendar,
   GanttChart,
   Trash2,
-  ChevronLeft,
   FileText,
   Printer,
   Github,
@@ -131,6 +147,10 @@ import {
   Users,
 } from "lucide-react";
 import { TaskGanttLoader } from "@/components/gantt/TaskGanttLoader";
+import {
+  KanbanDragHandle,
+  type KanbanDragHandleBindings,
+} from "@/components/collection-kanban-view";
 
 const SERVICE_OPTIONS = [
   "AI Development",
@@ -154,7 +174,8 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
   onOpenChange,
   project,
 }) => {
-  const formatDate = (dateString?: string) => {
+  /** Locale long-form formatter kept for target_date in the charter. */
+  const formatTargetDate = (dateString?: string) => {
     if (!dateString) return "Not set";
     return new Date(dateString).toLocaleDateString("en-US", {
       year: "numeric",
@@ -237,7 +258,7 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               </div>
               <div>
                 <span className="font-semibold">Created:</span>{" "}
-                {formatDate(project.created_at)}
+                {formatProjectDate(project.created_at)}
               </div>
             </div>
           </div>
@@ -253,9 +274,9 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               {project.other_service_description
                 ? ` and ${project.other_service_description}`
                 : ""}
-              . The project is scheduled to start on{" "}
-              {formatDate(project.start_date)} with a target completion date of{" "}
-              {formatDate(project.target_date)}.
+              . The project was created on{" "}
+              {formatProjectDate(project.created_at)} with a target completion
+              date of {formatTargetDate(project.target_date)}.
             </p>
           </div>
 
@@ -410,13 +431,10 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
               4. Milestones & Releases
             </h2>
             <div className="text-sm text-muted-foreground">
-              <div className="flex items-center justify-between py-2 border-b border-border max-w-md">
-                <span className="font-medium">Project Start</span>
-                <span>{formatDate(project.start_date)}</span>
-              </div>
+              {/* Milestones start-date row removed to avoid a second Created label. */}
               <div className="flex items-center justify-between py-2 border-b border-border max-w-md">
                 <span className="font-medium">Target Completion</span>
-                <span>{formatDate(project.target_date)}</span>
+                <span>{formatTargetDate(project.target_date)}</span>
               </div>
               {/* Future: If we add a releases array to the Project type, iterate here */}
             </div>
@@ -461,6 +479,27 @@ const ProjectCharterDialog: React.FC<ProjectCharterDialogProps> = ({
   );
 };
 
+const PROJECT_PAGE_TABS = [
+  "overview",
+  "requirements",
+  "tasks",
+  "commits",
+  "teams",
+  "integrations",
+] as const;
+
+type ProjectPageTab = (typeof PROJECT_PAGE_TABS)[number];
+
+function resolveProjectPageTab(raw: string | null): ProjectPageTab {
+  if (
+    raw != null &&
+    (PROJECT_PAGE_TABS as readonly string[]).includes(raw)
+  ) {
+    return raw as ProjectPageTab;
+  }
+  return "overview";
+}
+
 export default function ProjectPage() {
   const params = useParams();
   const router = useRouter();
@@ -469,11 +508,14 @@ export default function ProjectPage() {
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState<ProjectPageTab>(() =>
+    resolveProjectPageTab(searchParams.get("tab")),
+  );
   const [charterOpen, setCharterOpen] = useState(false);
   const [editSheetOpen, setEditSheetOpen] = useState(false);
 
   const projectId = params?.id ? parseInt(params.id as string) : null;
+  const tabFromUrl = resolveProjectPageTab(searchParams.get("tab"));
 
   useEffect(() => {
     if (!projectId || isNaN(projectId)) {
@@ -498,18 +540,45 @@ export default function ProjectPage() {
     fetchProject();
   }, [projectId]);
 
+  // Keep tab in sync when ?tab= changes (e.g. back from a task, browser back/forward).
+  useEffect(() => {
+    setActiveTab(tabFromUrl);
+  }, [tabFromUrl]);
+
   useEffect(() => {
     if (searchParams.get("edit") === "1" && project) {
       setEditSheetOpen(true);
-      router.replace(`/projects/${project.id}`, { scroll: false });
+      // Drop edit=1 but keep a valid ?tab= so the Tasks (etc.) selection survives.
+      const tab = resolveProjectPageTab(searchParams.get("tab"));
+      const qs = tab === "overview" ? "" : `?tab=${tab}`;
+      router.replace(`/projects/${project.id}${qs}`, { scroll: false });
     }
   }, [searchParams, project, router]);
+
+  const handleTabChange = useCallback(
+    (value: string) => {
+      const tab = resolveProjectPageTab(value);
+      setActiveTab(tab);
+      if (!projectId || isNaN(projectId)) return;
+      const next = new URLSearchParams(searchParams.toString());
+      next.delete("edit");
+      if (tab === "overview") next.delete("tab");
+      else next.set("tab", tab);
+      const qs = next.toString();
+      router.replace(
+        `/projects/${projectId}${qs ? `?${qs}` : ""}`,
+        { scroll: false },
+      );
+    },
+    [projectId, router, searchParams],
+  );
 
   const refreshProject = useCallback(async () => {
     if (!projectId || isNaN(projectId)) return;
     try {
       const data = await projectsApi.getById(projectId);
       setProject(data);
+      void mutateResource("/api/projects");
     } catch (err) {
       console.error("Error refreshing project:", err);
     }
@@ -566,7 +635,8 @@ export default function ProjectPage() {
     );
   }
 
-  const formatDate = (dateString?: string) => {
+  /** Locale long-form formatter kept for target_date on the overview card. */
+  const formatTargetDate = (dateString?: string) => {
     if (!dateString) return "Not set";
     return new Date(dateString).toLocaleDateString("en-US", {
       year: "numeric",
@@ -599,8 +669,12 @@ export default function ProjectPage() {
                 {project.status}
               </Badge>
               <span className="text-sm text-muted-foreground truncate">
-                Created {formatDate(project.created_at)}
+                Created {formatProjectDate(project.created_at)}
               </span>
+              <TargetDateStatusLabel
+                targetDate={project.target_date}
+                projectStatus={project.status}
+              />
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
               <Button
@@ -640,7 +714,7 @@ export default function ProjectPage() {
 
         <Tabs
           value={activeTab}
-          onValueChange={setActiveTab}
+          onValueChange={handleTabChange}
           className="space-y-4"
         >
           <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
@@ -701,15 +775,24 @@ export default function ProjectPage() {
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">
-                      Start Date
+                      Created
                     </p>
-                    <p className="text-sm">{formatDate(project.start_date)}</p>
+                    <p className="text-sm">
+                      {formatProjectDate(project.created_at)}
+                    </p>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">
                       Target Date
                     </p>
-                    <p className="text-sm">{formatDate(project.target_date)}</p>
+                    <p className="text-sm">
+                      {formatTargetDate(project.target_date)}
+                    </p>
+                    <TargetDateStatusLabel
+                      targetDate={project.target_date}
+                      projectStatus={project.status}
+                      className="mt-0.5 block"
+                    />
                   </div>
                 </div>
                 <div className="pt-4 border-t">
@@ -793,20 +876,9 @@ export default function ProjectPage() {
               projectManagerEmployeeId={project.project_manager_employee_id}
               onTaskUpdate={(taskUpdate) => {
                 if (taskUpdate) {
-                  setProject((current) => {
-                    if (!current) return current;
-                    const tasks = current.tasks ?? [];
-                    const index = tasks.findIndex((t) => t.id === taskUpdate.id);
-                    if (index >= 0) {
-                      const next = [...tasks];
-                      next[index] = { ...next[index], ...taskUpdate };
-                      return { ...current, tasks: next };
-                    }
-                    return {
-                      ...current,
-                      tasks: [taskUpdate, ...tasks],
-                    };
-                  });
+                  setProject((current) =>
+                    current ? mergeTaskIntoProject(current, taskUpdate) : current,
+                  );
                   return;
                 }
                 if (projectId) {
@@ -853,9 +925,36 @@ export default function ProjectPage() {
 }
 
 // Task View Switcher Component
-type TaskViewMode = "list" | "board" | "card" | "calendar" | "gantt";
+type TaskViewMode = "list" | "board" | "card" | "gantt";
 
 const PROJECT_TASKS_VIEW_KEY = "project_tasks_view_mode";
+
+/** Merge a PUT/create task response into project.tasks without dropping existing fields. */
+function mergeTaskIntoProject(project: Project, taskUpdate: Task): Project {
+  const tasks = project.tasks ?? [];
+  const index = tasks.findIndex((t) => t.id === taskUpdate.id);
+  if (index >= 0) {
+    const next = [...tasks];
+    next[index] = { ...next[index], ...taskUpdate };
+    return { ...project, tasks: next };
+  }
+  return {
+    ...project,
+    tasks: [taskUpdate, ...tasks],
+  };
+}
+
+/** Canonical task URL when key+number exist; otherwise the legacy project task route. */
+function projectTaskHref(
+  projectId: number,
+  projectKey: string | undefined,
+  task: Pick<Task, "id" | "number">,
+): string {
+  if (projectKey && task.number != null) {
+    return `/tasks/${projectKey}-${task.number}?from=project&projectId=${projectId}`;
+  }
+  return `/projects/${projectId}/tasks/${task.id}`;
+}
 
 function TaskViewSwitcher({
   tasks,
@@ -879,7 +978,6 @@ function TaskViewSwitcher({
         saved === "list" ||
         saved === "board" ||
         saved === "card" ||
-        saved === "calendar" ||
         saved === "gantt"
       ) {
         return saved as TaskViewMode;
@@ -895,10 +993,6 @@ function TaskViewSwitcher({
   }, [viewMode]);
 
   const [inlineAddRequestId, setInlineAddRequestId] = useState(0);
-
-  const refreshTasks = () => {
-    onTaskUpdate();
-  };
 
   const startInlineAdd = () => {
     setViewMode("list");
@@ -942,15 +1036,6 @@ function TaskViewSwitcher({
             <LayoutGrid className="h-4 w-4" />
           </Button>
           <Button
-            variant={viewMode === "calendar" ? "default" : "ghost"}
-            size="sm"
-            onClick={() => setViewMode("calendar")}
-            className="h-8"
-            title="Calendar"
-          >
-            <Calendar className="h-4 w-4" />
-          </Button>
-          <Button
             variant={viewMode === "gantt" ? "default" : "ghost"}
             size="sm"
             onClick={() => setViewMode("gantt")}
@@ -969,7 +1054,7 @@ function TaskViewSwitcher({
           projectId={projectId}
           projectKey={projectKey}
           projectManagerEmployeeId={projectManagerEmployeeId}
-          onUpdate={refreshTasks}
+          onUpdate={onTaskUpdate}
           inlineAddRequestId={inlineAddRequestId}
         />
       )}
@@ -977,21 +1062,16 @@ function TaskViewSwitcher({
         <TaskBoard
           tasks={tasks}
           projectId={projectId}
-          onTaskUpdate={refreshTasks}
+          projectKey={projectKey}
+          onTaskUpdate={onTaskUpdate}
         />
       )}
       {viewMode === "card" && (
         <TaskCardView
           tasks={tasks}
           projectId={projectId}
-          onUpdate={refreshTasks}
-        />
-      )}
-      {viewMode === "calendar" && (
-        <TaskCalendarView
-          tasks={tasks}
-          projectId={projectId}
-          onUpdate={refreshTasks}
+          projectKey={projectKey}
+          onUpdate={onTaskUpdate}
         />
       )}
       {viewMode === "gantt" && (
@@ -1069,13 +1149,20 @@ function findTaskColumn(
   return undefined;
 }
 
-function TaskKanbanCard({ task }: { task: Task }) {
+function TaskKanbanCard({
+  task,
+  drag,
+}: {
+  task: Task;
+  drag?: KanbanDragHandleBindings;
+}) {
   return (
-    <Card className="cursor-grab border border-border bg-card shadow-none active:cursor-grabbing">
+    <Card className="cursor-pointer border border-border bg-card shadow-none">
       <CardContent className="p-3">
         <div className="flex justify-between items-start mb-2">
-          <div className="min-w-0 flex-1">
-            <h4 className="font-semibold text-sm line-clamp-2">{task.title}</h4>
+          <div className="flex min-w-0 flex-1 items-start gap-1">
+            <KanbanDragHandle label="Drag task" {...drag} />
+            <h4 className="min-w-0 flex-1 font-semibold text-sm line-clamp-2">{task.title}</h4>
           </div>
           <div className="ml-2 shrink-0">
             {getStatusIconHelper(task.status)}
@@ -1108,14 +1195,17 @@ function TaskKanbanCard({ task }: { task: Task }) {
 function SortableTaskCard({
   task,
   projectId,
+  projectKey,
 }: {
   task: Task;
   projectId: number;
+  projectKey?: string;
 }) {
   const {
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -1128,22 +1218,24 @@ function SortableTaskCard({
   };
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className="touch-none"
-      {...attributes}
-      {...listeners}
-    >
+    <div ref={setNodeRef} style={style} className="min-w-0">
       <Link
-        href={`/projects/${projectId}/tasks/${task.id}`}
+        href={projectTaskHref(projectId, projectKey, task)}
         className="block no-underline text-inherit"
         draggable={false}
         onClick={(e) => {
           if (isDragging) e.preventDefault();
         }}
       >
-        <TaskKanbanCard task={task} />
+        <TaskKanbanCard
+          task={task}
+          drag={{
+            setActivatorNodeRef,
+            attributes,
+            listeners,
+            isDragging,
+          }}
+        />
       </Link>
     </div>
   );
@@ -1154,12 +1246,14 @@ function TaskKanbanColumn({
   label,
   tasks: columnTasks,
   projectId,
+  projectKey,
   statusSubtext,
 }: {
   id: string;
   label: ReactNode;
   tasks: Task[];
   projectId: number;
+  projectKey?: string;
   statusSubtext: string;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id });
@@ -1186,6 +1280,7 @@ function TaskKanbanColumn({
                 key={task.id}
                 task={task}
                 projectId={projectId}
+                projectKey={projectKey}
               />
             ))}
             {columnTasks.length === 0 && (
@@ -1203,11 +1298,13 @@ function TaskKanbanColumn({
 function TaskBoard({
   tasks,
   projectId,
+  projectKey,
   onTaskUpdate,
 }: {
   tasks: Task[];
   projectId: number;
-  onTaskUpdate: () => void;
+  projectKey?: string;
+  onTaskUpdate: (taskUpdate?: Task) => void;
 }) {
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [localTasks, setLocalTasks] = useState<Task[]>(tasks);
@@ -1379,8 +1476,15 @@ function TaskBoard({
 
     void (async () => {
       try {
-        await projectsApi.updateTask(projectId, task.id, { status: newStatus });
-        onTaskUpdate();
+        const updated = await projectsApi.updateTask(projectId, task.id, {
+          status: newStatus,
+        });
+        setLocalTasks((prev) =>
+          prev.map((t) =>
+            t.id === task.id ? { ...t, ...updated } : t,
+          ),
+        );
+        onTaskUpdate(updated);
       } catch (err) {
         console.error("Error updating task status", err);
         setLocalTasks((prev) =>
@@ -1419,6 +1523,7 @@ function TaskBoard({
                   label={col.label}
                   tasks={columnTasks}
                   projectId={projectId}
+                  projectKey={projectKey}
                   statusSubtext={`${columnTasks.length} task${columnTasks.length !== 1 ? "s" : ""
                     }`}
                 />
@@ -1483,21 +1588,79 @@ function TaskListView({
     {},
   );
 
+  // Visible list columns: key · title · status · priority · assignee · approver · due.
   const [columns, setColumns] = useState<
-    { id: string; label: string; width?: string; align?: "left" | "right" }[]
+    {
+      id: string;
+      label: string;
+      width?: string;
+      headerClassName?: string;
+      cellClassName?: string;
+      align?: "left" | "right";
+    }[]
   >([
-    { id: "key", label: TASK_TABLE_COLUMN_LABELS.key, width: "w-[110px]" },
-    { id: "title", label: TASK_TABLE_COLUMN_LABELS.title },
-    { id: "status", label: TASK_TABLE_COLUMN_LABELS.status, width: "w-[140px]" },
-    { id: "assignee", label: TASK_TABLE_COLUMN_LABELS.assignee, width: "w-[160px]" },
-    { id: "approver", label: TASK_TABLE_COLUMN_LABELS.approver, width: "w-[160px]" },
-    { id: "end_date", label: TASK_TABLE_COLUMN_LABELS.deadline, width: "w-[140px]" },
-    { id: "priority", label: TASK_TABLE_COLUMN_LABELS.priority, width: "w-[120px]" },
+    {
+      id: "key",
+      label: TASK_TABLE_COLUMN_LABELS.key,
+      width: "w-[100px] !pl-2",
+      cellClassName: "whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "title",
+      label: TASK_TABLE_COLUMN_LABELS.title,
+      cellClassName: "max-w-0 w-full",
+    },
+    {
+      id: "status",
+      label: TASK_TABLE_COLUMN_LABELS.status,
+      width: "w-[104px] sm:w-[140px]",
+      cellClassName: "whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "priority",
+      label: TASK_TABLE_COLUMN_LABELS.priority,
+      width: "w-[100px]",
+      headerClassName: "hidden sm:table-cell",
+      cellClassName: "hidden sm:table-cell whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "assignee",
+      label: TASK_TABLE_COLUMN_LABELS.assignee,
+      width: "w-[96px] !px-1",
+      cellClassName: "whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "approver",
+      label: TASK_TABLE_COLUMN_LABELS.approver,
+      width: "w-[96px] !px-1",
+      headerClassName: "hidden sm:table-cell",
+      cellClassName: "hidden sm:table-cell whitespace-nowrap overflow-hidden",
+    },
+    {
+      id: "end_date",
+      label: TASK_TABLE_COLUMN_LABELS.deadline,
+      width: "w-[130px]",
+      headerClassName: "hidden sm:table-cell",
+      cellClassName: "hidden sm:table-cell whitespace-nowrap overflow-hidden",
+    },
   ]);
 
   const [selectedTasks, setSelectedTasks] = useState<Set<number>>(new Set());
   const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  const belowSm = useIsBelowSm();
+  const {
+    widths: columnWidths,
+    setColumnWidth,
+    resetColumnWidth,
+    tableWidthStyle,
+  } = useResizableTableColumns({
+    storageKey: PROJECT_TASKS_COL_WIDTHS_KEY,
+    defaults: PROJECT_TASKS_DEFAULT_COL_WIDTHS,
+    enabled: true,
+    titleColumnId: "title",
+  });
 
   // Drag and Drop State
   const [draggedColumn, setDraggedColumn] = useState<string | null>(null);
@@ -1616,6 +1779,27 @@ function TaskListView({
     }
   };
 
+  const handleInlineStatusChange = async (task: Task, value: string) => {
+    if (value === task.status || task.id < 0) return;
+
+    setUpdatingTaskIds((prev) => ({ ...prev, [task.id]: true }));
+    try {
+      const updated = await projectsApi.updateTask(projectId, task.id, {
+        status: value,
+      });
+      onUpdate(updated);
+    } catch (err) {
+      console.error("Failed to update task status:", err);
+      alert(getApiErrorMessage(err, "Failed to update status. Please try again."));
+    } finally {
+      setUpdatingTaskIds((prev) => {
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
+    }
+  };
+
   const handleInlineCreateTask = async () => {
     const title = inlineTitle.trim();
     if (!title) return;
@@ -1691,6 +1875,7 @@ function TaskListView({
   };
 
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [statuses, setStatuses] = useState<TaskStatus[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1710,6 +1895,34 @@ function TaskListView({
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await taskStatusesApi.getAll();
+        if (!cancelled) setStatuses(res.data ?? []);
+      } catch {
+        if (!cancelled) setStatuses([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const orderedStatuses = useMemo(() => {
+    if (statuses.length > 0) {
+      return [...statuses].sort(
+        (a, b) =>
+          WORKFLOW_CATEGORY_ORDER[a.category] -
+            WORKFLOW_CATEGORY_ORDER[b.category] ||
+          a.sort_order - b.sort_order ||
+          a.id - b.id,
+      );
+    }
+    return [];
+  }, [statuses]);
+
   const employeesById = useMemo(
     () => new Map(employees.map((e) => [e.id, e])),
     [employees],
@@ -1727,13 +1940,54 @@ function TaskListView({
   };
 
   const taskStatusLabel = (status: string) => {
+    const match = statuses.find(
+      (s) => s.name.toLowerCase() === status.toLowerCase(),
+    );
+    if (match) return match.name.replace(/_/g, " ");
+    const fallback = PROJECT_TASK_STATUS_OPTIONS.find(
+      (o) => o.value.toLowerCase() === status.toLowerCase(),
+    );
+    if (fallback) return fallback.label;
     return status.replace(/_/g, " ");
   };
+
+  const getStatusOptionsForTask = (task: Task) => {
+    const baseOptions =
+      orderedStatuses.length > 0
+        ? orderedStatuses.map((s) => ({
+            value: s.name,
+            label: s.name.replace(/_/g, " "),
+          }))
+        : PROJECT_TASK_STATUS_OPTIONS.map((o) => ({
+            value: o.value,
+            label: o.label,
+          }));
+
+    if (
+      task.status &&
+      !baseOptions.some(
+        (o) => o.value.toLowerCase() === task.status.toLowerCase(),
+      )
+    ) {
+      return [
+        { value: task.status, label: taskStatusLabel(task.status) },
+        ...baseOptions,
+      ];
+    }
+    return baseOptions;
+  };
+
+  const statusMetaByName = useMemo(
+    () => buildStatusMetaByName(statuses),
+    [statuses],
+  );
 
   const getSortValue = (task: Task, key: string) => {
     switch (key) {
       case "key":
         return getTaskKey(task);
+      case "status":
+        return statusWorkflowSortKey(task.status, statusMetaByName);
       case "assignee":
         return formatEmployeeName(
           task.assigned_employee_id != null
@@ -1795,15 +2049,15 @@ function TaskListView({
   };
 
   const handleSort = (columnId: string) => {
-    let direction: "asc" | "desc" = "asc";
-    if (
-      sortConfig &&
-      sortConfig.key === columnId &&
-      sortConfig.direction === "asc"
-    ) {
-      direction = "desc";
-    }
-    setSortConfig({ key: columnId, direction });
+    setSortConfig((current) => {
+      if (current?.key === columnId) {
+        if (current.direction === "asc") {
+          return { key: columnId, direction: "desc" };
+        }
+        return null;
+      }
+      return { key: columnId, direction: "asc" };
+    });
   };
 
   const handleFilterChange = (columnId: string, value: string) => {
@@ -1854,10 +2108,7 @@ function TaskListView({
         })
         .sort((a, b) => {
           if (!sortConfig) {
-            return (
-              new Date(b.created_at).getTime() -
-              new Date(a.created_at).getTime()
-            );
+            return compareTasksByDefaultOrder(a, b, statusMetaByName);
           }
           const { key, direction } = sortConfig;
           const valA = getSortValue(a, key);
@@ -1870,100 +2121,138 @@ function TaskListView({
           const compareRes = valA < valB ? -1 : 1;
           return direction === "asc" ? compareRes : -compareRes;
         }),
-    [mergedTasks, columns, filters, sortConfig, employeesById, projectKey],
+    [
+      mergedTasks,
+      columns,
+      filters,
+      sortConfig,
+      employeesById,
+      projectKey,
+      statusMetaByName,
+    ],
   );
 
   const renderCellContent = (task: Task, columnId: string) => {
     switch (columnId) {
       case "key":
         return (
-          <span className="font-mono text-xs text-muted-foreground">
+          <span className="block whitespace-nowrap font-mono text-xs text-muted-foreground">
             {getTaskKey(task)}
           </span>
         );
       case "title":
         return (
-          <div className="font-medium">
+          <span
+            className="block truncate font-medium"
+            title={task.title}
+          >
             {task.title}
-            {task.description && (
-              <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
-                {task.description}
-              </div>
-            )}
-          </div>
-        );
-      case "status":
-        return (
-          <span className="capitalize text-sm">
-            {taskStatusLabel(task.status)}
           </span>
         );
-      case "assignee":
+      case "status": {
+        const statusOptions = getStatusOptionsForTask(task);
         return (
-          <div onClick={(e) => e.stopPropagation()}>
+          <div onClick={(e) => e.stopPropagation()} className="shrink-0">
             <select
-              value={
-                task.assigned_employee_id != null
-                  ? String(task.assigned_employee_id)
-                  : "unassigned"
-              }
+              value={task.status}
               onChange={(event) =>
-                void handleInlineAssigneeChange(task, event.target.value)
+                void handleInlineStatusChange(task, event.target.value)
               }
               disabled={!!updatingTaskIds[task.id] || task.id < 0}
-              className={cn(listInlineSelectClassName, "w-[150px]")}
-              aria-label={`Assignee for ${task.title}`}
+              className={cn(
+                listInlineSelectClassName,
+                "w-[96px] sm:w-[120px] max-w-full capitalize text-xs",
+              )}
+              aria-label={`Status for ${task.title}`}
             >
-              <option value="unassigned">Unassigned</option>
-              {employees.map((employee) => (
-                <option key={employee.id} value={String(employee.id)}>
-                  {formatEmployeeName(employee)}
+              {statusOptions.map((option) => (
+                <option
+                  key={option.value}
+                  value={option.value}
+                  className="capitalize"
+                >
+                  {option.label}
                 </option>
               ))}
             </select>
           </div>
         );
-      case "approver":
+      }
+      case "assignee": {
+        const options = employees.map((employee) => ({
+          id: employee.id,
+          label: formatEmployeeName(employee),
+        }));
+        if (
+          task.assigned_employee_id != null &&
+          !options.some((option) => option.id === task.assigned_employee_id)
+        ) {
+          options.unshift({
+            id: task.assigned_employee_id,
+            label: `Employee #${task.assigned_employee_id}`,
+          });
+        }
         return (
-          <div onClick={(e) => e.stopPropagation()}>
-            <select
-              value={
-                task.approver_employee_id != null
-                  ? String(task.approver_employee_id)
-                  : "unassigned"
-              }
-              onChange={(event) =>
-                void handleInlineApproverChange(task, event.target.value)
-              }
-              disabled={!!updatingTaskIds[task.id] || task.id < 0}
-              className={cn(listInlineSelectClassName, "w-[150px]")}
-              aria-label={`Approver for ${task.title}`}
-            >
-              <option value="unassigned">Unassigned</option>
-              {employees.map((employee) => (
-                <option key={employee.id} value={String(employee.id)}>
-                  {formatEmployeeName(employee)}
-                </option>
-              ))}
-            </select>
-          </div>
+          <TaskAssigneeAvatarSelect
+            value={
+              task.assigned_employee_id != null
+                ? String(task.assigned_employee_id)
+                : "unassigned"
+            }
+            options={options}
+            onChange={(value) => void handleInlineAssigneeChange(task, value)}
+            disabled={!!updatingTaskIds[task.id] || task.id < 0}
+            ariaLabel={`Assignee for ${task.title}`}
+          />
         );
+      }
+      case "approver": {
+        const options = employees.map((employee) => ({
+          id: employee.id,
+          label: formatEmployeeName(employee),
+        }));
+        if (
+          task.approver_employee_id != null &&
+          !options.some((option) => option.id === task.approver_employee_id)
+        ) {
+          const known = employeesById.get(task.approver_employee_id);
+          options.unshift({
+            id: task.approver_employee_id,
+            label: known
+              ? formatEmployeeName(known)
+              : `Employee #${task.approver_employee_id}`,
+          });
+        }
+        return (
+          <TaskAssigneeAvatarSelect
+            value={
+              task.approver_employee_id != null
+                ? String(task.approver_employee_id)
+                : "unassigned"
+            }
+            options={options}
+            onChange={(value) => void handleInlineApproverChange(task, value)}
+            disabled={!!updatingTaskIds[task.id] || task.id < 0}
+            ariaLabel={`Approver for ${task.title}`}
+          />
+        );
+      }
       case "end_date":
         return (
-          <span className="text-sm text-muted-foreground">
+          <span className="block truncate text-sm text-muted-foreground">
             {formatTaskTableDate(task.end_date)}
           </span>
         );
       case "priority":
         return (
-          <div onClick={(e) => e.stopPropagation()}>
+          <div onClick={(e) => e.stopPropagation()} className="shrink-0">
             <select
               value={task.priority ?? "medium"}
               onChange={(event) =>
                 void handleInlinePriorityChange(task, event.target.value)
               }
               disabled={!!updatingTaskIds[task.id] || task.id < 0}
-              className={cn(listInlineSelectClassName, "w-[90px]")}
+              className={cn(listInlineSelectClassName, "w-[90px] text-xs")}
               aria-label={`Priority for ${task.title}`}
             >
               {TASK_PRIORITY_OPTIONS.map((priority) => (
@@ -2005,13 +2294,19 @@ function TaskListView({
         hasData={() => hasInlineTaskDraft(inlineTitle)}
         onDismiss={resetInlineAdd}
         onCommit={handleInlineAddCommit}
-        className={inlineAddRowClassName}
+        className={cn(inlineAddRowClassName, "h-11")}
       >
-        <TableCell className="w-[40px]" />
+        <TableCell className="w-10 !px-2 py-0" />
         {columns.map((column) => (
           <TableCell
             key={`add-${column.id}`}
-            className={column.align === "right" ? "text-right" : undefined}
+            className={cn(
+              "py-0",
+              column.width,
+              column.headerClassName,
+              column.cellClassName,
+              column.align === "right" && "text-right",
+            )}
           >
             {column.id === "title" ? (
               <TaskListInlineTitleInput
@@ -2031,11 +2326,14 @@ function TaskListView({
                 onValueChange={setInlineAssignee}
               >
                 <SelectTrigger
-                  className={cn(inlineTaskFieldClassName, "w-[150px]")}
+                  className={cn(
+                    inlineTaskFieldClassName,
+                    "h-7 w-7 justify-center p-0",
+                  )}
                   onClick={(event) => event.stopPropagation()}
                   aria-label="New task assignee"
                 >
-                  <SelectValue placeholder="Unassigned" />
+                  <SelectValue placeholder="—" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="unassigned">Unassigned</SelectItem>
@@ -2047,16 +2345,16 @@ function TaskListView({
                 </SelectContent>
               </Select>
             ) : column.id === "approver" ? (
-              <Select
-                value={inlineApprover}
-                onValueChange={setInlineApprover}
-              >
+              <Select value={inlineApprover} onValueChange={setInlineApprover}>
                 <SelectTrigger
-                  className={cn(inlineTaskFieldClassName, "w-[150px]")}
+                  className={cn(
+                    inlineTaskFieldClassName,
+                    "h-7 w-7 justify-center p-0",
+                  )}
                   onClick={(event) => event.stopPropagation()}
                   aria-label="New task approver"
                 >
-                  <SelectValue placeholder="Unassigned" />
+                  <SelectValue placeholder="—" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="unassigned">Unassigned</SelectItem>
@@ -2072,7 +2370,7 @@ function TaskListView({
                 type="date"
                 value={inlineDeadline}
                 onChange={(event) => setInlineDeadline(event.target.value)}
-                className={cn(inlineTaskFieldClassName, "w-[130px]")}
+                className={cn(inlineTaskFieldClassName, "w-[120px]")}
                 onClick={(event) => event.stopPropagation()}
                 aria-label="New task deadline"
               />
@@ -2080,7 +2378,10 @@ function TaskListView({
               <select
                 value={inlinePriority}
                 onChange={(event) => setInlinePriority(event.target.value)}
-                className={cn(listInlineSelectClassName, "w-[90px] capitalize")}
+                className={cn(
+                  listInlineSelectClassName,
+                  "w-[90px] capitalize text-xs",
+                )}
                 onClick={(event) => event.stopPropagation()}
                 aria-label="New task priority"
               >
@@ -2149,10 +2450,38 @@ function TaskListView({
           </Button>
         </CardHeader>
         <CardContent className="p-0">
-          <Table>
+          <Table
+            className="table-fixed"
+            style={
+              tableWidthStyle && !belowSm ? { width: tableWidthStyle } : undefined
+            }
+          >
+            {belowSm ? null : (
+            <colgroup>
+              <col
+                style={{
+                  width:
+                    columnWidths[SELECTION_COLUMN_ID] != null
+                      ? `${columnWidths[SELECTION_COLUMN_ID]}px`
+                      : undefined,
+                }}
+              />
+              {columns.map((column) => {
+                const width = columnWidths[column.id];
+                return (
+                  <col
+                    key={column.id}
+                    style={{
+                      width: typeof width === "number" ? `${width}px` : undefined,
+                    }}
+                  />
+                );
+              })}
+            </colgroup>
+            )}
             <TableHeader>
-              <TableRow>
-                <TableHead className="w-[40px]">
+              <TableRow className="h-11">
+                <TableHead className="relative w-10 !px-2 py-0">
                   <Checkbox
                     checked={headerChecked}
                     onCheckedChange={toggleSelectAll}
@@ -2160,45 +2489,75 @@ function TaskListView({
                     disabled={processedTasks.length === 0}
                     aria-label="Select all tasks"
                   />
+                  <ColumnResizeHandle
+                    columnId={SELECTION_COLUMN_ID}
+                    widths={columnWidths}
+                    onResize={setColumnWidth}
+                    onReset={resetColumnWidth}
+                  />
                 </TableHead>
                 {columns.map((column) => (
                   <TableHead
                     key={column.id}
-                    className={`
-                    ${column.width || ""} 
-                    cursor-pointer hover:bg-muted/50 transition-colors select-none group
-                  `}
+                    className={cn(
+                      column.width,
+                      column.headerClassName,
+                      "relative cursor-pointer select-none py-0 whitespace-nowrap transition-colors hover:bg-muted/50 group",
+                    )}
                     draggable
-                    onDragStart={(e) => handleDragStart(e, column.id)}
+                    onDragStart={(e) => {
+                      if (
+                        (e.target as HTMLElement).closest(
+                          '[role="separator"]',
+                        )
+                      ) {
+                        e.preventDefault();
+                        return;
+                      }
+                      handleDragStart(e, column.id);
+                    }}
                     onDragOver={handleDragOver}
                     onDrop={(e) => handleDrop(e, column.id)}
                     onClick={() => handleSort(column.id)}
                   >
-                    <div className="flex items-center gap-1">
+                    <div className="flex min-w-0 items-center gap-1">
                       <GripVertical
-                        className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing"
+                        className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground opacity-0 group-hover:opacity-100 active:cursor-grabbing"
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
                       />
-                      {column.label}
+                      <span className={cn(column.id === "title" && "truncate")}>
+                        {column.label}
+                      </span>
                       {sortConfig?.key === column.id ? (
                         sortConfig.direction === "asc" ? (
-                          <ArrowUp className="h-3 w-3" />
+                          <ArrowUp className="h-3 w-3 shrink-0" />
                         ) : (
-                          <ArrowDown className="h-3 w-3" />
+                          <ArrowDown className="h-3 w-3 shrink-0" />
                         )
+                      ) : !sortConfig && column.id === "status" ? (
+                        <ArrowDown className="h-3 w-3 shrink-0" />
                       ) : (
-                        <ArrowUpDown className="h-3 w-3 opacity-0 group-hover:opacity-30" />
+                        <ArrowUpDown className="h-3 w-3 shrink-0 opacity-0 group-hover:opacity-30" />
                       )}
                     </div>
+                    <ColumnResizeHandle
+                      columnId={column.id}
+                      widths={columnWidths}
+                      onResize={setColumnWidth}
+                      onReset={resetColumnWidth}
+                    />
                   </TableHead>
                 ))}
               </TableRow>
               {showFilters && (
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableHead className="w-[40px]"></TableHead>
+                  <TableHead className="w-10 p-2"></TableHead>
                   {columns.map((column) => (
-                    <TableHead key={`${column.id}-filter`} className="p-2">
+                    <TableHead
+                      key={`${column.id}-filter`}
+                      className={cn("p-2", column.width, column.headerClassName)}
+                    >
                       <Input
                         placeholder={`Filter...`}
                         value={filters[column.id] || ""}
@@ -2225,41 +2584,49 @@ function TaskListView({
                   </TableCell>
                 </TableRow>
               ) : (
-      processedTasks.map((task) => (
-        <TableRow
-          key={task.id}
-          className={cn(
-            "hover:bg-muted/50",
-            selectedTasks.has(task.id) && "bg-accent",
-          )}
-        >
-          <TableCell onClick={(e) => e.stopPropagation()}>
-            <Checkbox
-              checked={selectedTasks.has(task.id)}
-              onCheckedChange={() => toggleSelect(task.id)}
-              onClick={(e) => e.stopPropagation()}
-              aria-label={`Select ${task.title}`}
-            />
-          </TableCell>
-          {columns.map((column) => (
-            <TableCell
-              key={column.id}
-              className="cursor-pointer"
-              onClick={() =>
-                router.push(`/projects/${projectId}/tasks/${task.id}`)
-              }
-            >
-              {renderCellContent(task, column.id)}
-            </TableCell>
-          ))}
-        </TableRow>
-      ))
-    )
-  }
-          </TableBody >
-        </Table >
-      </CardContent >
-    </Card >
+                processedTasks.map((task) => (
+                  <TableRow
+                    key={task.id}
+                    className={cn(
+                      "h-11 hover:bg-muted/50",
+                      selectedTasks.has(task.id) && "bg-accent",
+                    )}
+                  >
+                    <TableCell
+                      className="w-10 !px-2 py-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Checkbox
+                        checked={selectedTasks.has(task.id)}
+                        onCheckedChange={() => toggleSelect(task.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`Select ${task.title}`}
+                      />
+                    </TableCell>
+                    {columns.map((column) => (
+                      <TableCell
+                        key={column.id}
+                        className={cn(
+                          "cursor-pointer py-0",
+                          column.width,
+                          column.cellClassName,
+                        )}
+                        onClick={() =>
+                          router.push(
+                            projectTaskHref(projectId, projectKey, task),
+                          )
+                        }
+                      >
+                        {renderCellContent(task, column.id)}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
     <Dialog
       open={bulkDeleteDialogOpen}
@@ -2303,12 +2670,63 @@ function TaskListView({
 function TaskCardView({
   tasks,
   projectId,
+  projectKey,
   onUpdate,
 }: {
   tasks: Task[];
   projectId: number;
-  onUpdate: () => void;
+  projectKey?: string;
+  onUpdate: (taskUpdate?: Task) => void;
 }) {
+  const [updatingTaskIds, setUpdatingTaskIds] = useState<Record<number, boolean>>({});
+  const [statuses, setStatuses] = useState<TaskStatus[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await taskStatusesApi.getAll();
+        if (!cancelled) setStatuses(res.data ?? []);
+      } catch {
+        if (!cancelled) setStatuses([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleStatusChange = async (task: Task, newStatus: string) => {
+    if (newStatus === task.status || task.id < 0) return;
+    setUpdatingTaskIds((prev) => ({ ...prev, [task.id]: true }));
+    try {
+      const updated = await projectsApi.updateTask(projectId, task.id, {
+        status: newStatus,
+      });
+      onUpdate(updated);
+    } catch (err) {
+      console.error("Failed to update status:", err);
+      alert(getApiErrorMessage(err, "Failed to update status. Please try again."));
+    } finally {
+      setUpdatingTaskIds((prev) => {
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
+    }
+  };
+
+  const statusOptions =
+    statuses.length > 0
+      ? statuses.map((s) => ({
+          value: s.name,
+          label: s.name.replace(/_/g, " "),
+        }))
+      : PROJECT_TASK_STATUS_OPTIONS.map((o) => ({
+          value: o.value,
+          label: o.label,
+        }));
+
   if (tasks.length === 0) {
     return (
       <Card>
@@ -2322,7 +2740,10 @@ function TaskCardView({
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       {tasks.map((task) => (
-        <Link key={task.id} href={`/projects/${projectId}/tasks/${task.id}`}>
+        <Link
+          key={task.id}
+          href={projectTaskHref(projectId, projectKey, task)}
+        >
           <Card className="hover:shadow-md transition-shadow cursor-pointer h-full">
             <CardContent className="p-4">
               <div className="flex items-start justify-between mb-2">
@@ -2337,18 +2758,43 @@ function TaskCardView({
                 </p>
               )}
               <div className="flex items-center justify-between mt-3">
-                <Badge
-                  variant={
-                    task.status === "completed" || task.status === "done"
-                      ? "default"
-                      : task.status === "in_progress"
-                        ? "secondary"
-                        : "outline"
-                  }
-                  className="text-xs"
-                >
-                  {task.status}
-                </Badge>
+                <div onClick={(e) => e.stopPropagation()}>
+                  <select
+                    value={task.status}
+                    onChange={(e) =>
+                      void handleStatusChange(task, e.target.value)
+                    }
+                    disabled={!!updatingTaskIds[task.id] || task.id < 0}
+                    className={cn(
+                      listInlineSelectClassName,
+                      "w-[120px] text-xs h-6 px-1.5 py-0 capitalize",
+                    )}
+                    aria-label={`Status for ${task.title}`}
+                  >
+                    {(statusOptions.some(
+                      (o) =>
+                        o.value.toLowerCase() ===
+                        (task.status || "").toLowerCase(),
+                    )
+                      ? statusOptions
+                      : [
+                          {
+                            value: task.status,
+                            label: task.status.replace(/_/g, " "),
+                          },
+                          ...statusOptions,
+                        ]
+                    ).map((o) => (
+                      <option
+                        key={o.value}
+                        value={o.value}
+                        className="capitalize"
+                      >
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <span className="text-xs text-muted-foreground">
                   {new Date(task.created_at).toLocaleDateString()}
                 </span>
@@ -2358,194 +2804,6 @@ function TaskCardView({
         </Link>
       ))}
     </div>
-  );
-}
-
-// Task Calendar View Component
-function TaskCalendarView({
-  tasks,
-  projectId,
-  onUpdate,
-}: {
-  tasks: Task[];
-  projectId: number;
-  onUpdate: () => void;
-}) {
-  const [currentDate, setCurrentDate] = useState(new Date());
-
-  const getDaysInMonth = (year: number, month: number) => {
-    return new Date(year, month + 1, 0).getDate();
-  };
-
-  const getFirstDayOfMonth = (year: number, month: number) => {
-    return new Date(year, month, 1).getDay();
-  };
-
-  const prevMonth = () => {
-    setCurrentDate(
-      new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1),
-    );
-  };
-
-  const nextMonth = () => {
-    setCurrentDate(
-      new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1),
-    );
-  };
-
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
-  const daysInMonth = getDaysInMonth(year, month);
-  const firstDay = getFirstDayOfMonth(year, month);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const monthNames = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ];
-
-  const days = [];
-  // Add empty slots for days before start of month
-  for (let i = 0; i < firstDay; i++) {
-    days.push(
-      <div
-        key={`empty-${i}`}
-        className="h-32 bg-muted/50 border-b border-r"
-      />,
-    );
-  }
-
-  // Add actual days
-  for (let d = 1; d <= daysInMonth; d++) {
-    const currentDayDate = new Date(year, month, d);
-    currentDayDate.setHours(0, 0, 0, 0);
-
-    const isToday =
-      d === today.getDate() &&
-      month === today.getMonth() &&
-      year === today.getFullYear();
-
-    // Find tasks active on this day
-    const dayTasks = tasks.filter((task) => {
-      const startDate = task.start_date
-        ? new Date(task.start_date)
-        : new Date(task.created_at);
-      startDate.setHours(0, 0, 0, 0);
-
-      const endDate = task.end_date
-        ? new Date(task.end_date)
-        : new Date(startDate);
-      endDate.setHours(0, 0, 0, 0);
-
-      // Ensure endDate is at least startDate (sanity check)
-      if (endDate < startDate) {
-        endDate.setTime(startDate.getTime());
-      }
-
-      return currentDayDate >= startDate && currentDayDate <= endDate;
-    });
-
-    days.push(
-      <div
-        key={`day-${d}`}
-        className={`h-32 border-b border-r p-2 overflow-y-auto ${isToday ? "bg-blue-50 dark:bg-blue-950/30" : "bg-background"}`}
-      >
-        <div
-          className={`text-sm font-medium mb-1 ${isToday ? "text-blue-600" : "text-foreground"}`}
-        >
-          {d}
-        </div>
-        <div className="space-y-1">
-          {dayTasks.map((task) => (
-            <Link
-              key={task.id}
-              href={`/projects/${projectId}/tasks/${task.id}`}
-            >
-              <div
-                className="text-xs p-1 rounded border shadow-sm truncate cursor-pointer hover:shadow-md transition-shadow"
-                style={{
-                  backgroundColor:
-                    task.status === "completed" || task.status === "done"
-                      ? "#f0fdf4" // green-50
-                      : task.status === "in_progress"
-                        ? "#fefce8" // yellow-50
-                        : "#ffffff", // white
-                  borderColor:
-                    task.status === "completed" || task.status === "done"
-                      ? "#bbf7d0" // green-200
-                      : task.status === "in_progress"
-                        ? "#fde047" // yellow-200
-                        : "#e5e7eb", // gray-200
-                }}
-              >
-                {task.title}
-              </div>
-            </Link>
-          ))}
-        </div>
-      </div>,
-    );
-  }
-
-  return (
-    <Card>
-      <div className="p-4 border-b flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <h2 className="text-lg font-semibold text-foreground">
-            {monthNames[month]} {year}
-          </h2>
-          <div className="flex items-center border rounded-md">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={prevMonth}
-              className="h-8 w-8 hover:bg-muted"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={nextMonth}
-              className="h-8 w-8 hover:bg-muted"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setCurrentDate(new Date())}
-        >
-          Today
-        </Button>
-      </div>
-      <CardContent className="p-0">
-        <div className="grid grid-cols-7 border-b bg-muted">
-          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
-            <div
-              key={day}
-              className="py-2 text-center text-xs font-semibold text-muted-foreground uppercase tracking-wider border-r last:border-r-0"
-            >
-              {day}
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 border-l">{days}</div>
-      </CardContent>
-    </Card>
   );
 }
 

@@ -1,3 +1,5 @@
+import type { GstTreatment } from "./gst";
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export class ApiError extends Error {
@@ -17,6 +19,18 @@ export function isGitHubTokenError(err: unknown): boolean {
   return data?.code === "github_api_error" && data.github_status === 401;
 }
 
+/** Field-level validation errors (`{ fields: { name: message } }`) from a 400. */
+export function getApiFieldErrors(err: unknown): Record<string, string> {
+  if (!(err instanceof ApiError) || err.status !== 400) return {};
+  const fields = (err.data as { fields?: unknown } | undefined)?.fields;
+  if (!fields || typeof fields !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return out;
+}
+
 export function getApiErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     return err.message || fallback;
@@ -28,7 +42,7 @@ export function getApiErrorMessage(err: unknown, fallback: string): string {
 }
 
 // Get auth token from localStorage
-function getAuthToken(): string | null {
+export function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem("auth_token");
 }
@@ -63,7 +77,7 @@ export function setActiveOrgId(orgId: number | null): void {
   }
 }
 
-async function fetchApi<T>(
+export async function fetchApi<T>(
   endpoint: string,
   options?: RequestInit & { timeoutMs?: number },
 ): Promise<T> {
@@ -688,6 +702,8 @@ export interface Project {
   sponsor_last_name?: string | null;
   sponsor_email?: string | null;
   tasks?: Task[];
+  task_count?: number;
+  completed_task_count?: number;
 }
 
 /** Staff-role login user; used for project manager assignment (`project_manager_id` = `id`). */
@@ -797,12 +813,14 @@ export const projectsApi = {
     status?: string;
     limit?: number;
     offset?: number;
+    include_tasks?: boolean;
   }): Promise<ProjectsResponse> => {
     const searchParams = new URLSearchParams();
     if (params?.search) searchParams.append("search", params.search);
     if (params?.status) searchParams.append("status", params.status);
     if (params?.limit) searchParams.append("limit", params.limit.toString());
     if (params?.offset) searchParams.append("offset", params.offset.toString());
+    if (params?.include_tasks) searchParams.append("include_tasks", "1");
 
     const query = searchParams.toString();
     return fetchApi<ProjectsResponse>(
@@ -1112,6 +1130,8 @@ export interface Customer {
   contact_id?: number;
   signup_type?: string;
   gst_registration_type?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   portal_access?: boolean;
   website?: string;
   country?: string;
@@ -1150,6 +1170,8 @@ export interface CreateCustomerInput {
   contact_ids?: number[];
   signup_type?: string;
   gst_registration_type?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   portal_access?: boolean;
   website?: string;
   country?: string;
@@ -1869,7 +1891,8 @@ export type LeaveType =
 export interface LeaveRequest {
   id: number;
   organization_id: number;
-  user_id: number;
+  /** Applicant; null once that user has been deleted. */
+  user_id: number | null;
   employee_id: number | null;
   employee_name: string;
   employee_email: string | null;
@@ -1941,7 +1964,8 @@ export type AttendanceStatus = "logged_in" | "logged_out";
 
 export interface AttendanceSession {
   id: number;
-  user_id: number;
+  /** Null once the user has been deleted. */
+  user_id: number | null;
   employee_id: number | null;
   date: string;
   check_in_at: string;
@@ -2336,7 +2360,10 @@ export interface Company {
   state?: string;
   country?: string;
   postal_code?: string;
+  /** Holds the GSTIN for registered and SEZ companies. */
   tax_id?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   notes?: string;
   status: string;
   rating?: number;
@@ -2367,6 +2394,8 @@ export interface CreateCompanyInput {
   country?: string;
   postal_code?: string;
   tax_id?: string;
+  gst_treatment?: GstTreatment | null;
+  state_code?: string | null;
   notes?: string;
   status?: string;
   rating?: number;
@@ -3016,6 +3045,15 @@ export interface TakeTaskResponse extends BoardTask {
 }
 
 export const tasksApi = {
+  /** Workspace Work summary tiles — assigned/completed counts for the current user. */
+  myStats: async (): Promise<{
+    assigned: number;
+    completed: number;
+    employee_id: number | null;
+  }> => {
+    return fetchApi("/api/tasks/me/stats");
+  },
+
   board: async (filters?: TaskBoardFilters): Promise<{ data: BoardTask[] }> => {
     const params = new URLSearchParams();
     if (filters?.project_id) params.set("project_id", String(filters.project_id));
@@ -3373,10 +3411,13 @@ export const formsApi = {
 
 export interface InvoiceSettings {
   id: number;
-  user_id: number;
+  /** Last editor; null once that user has been deleted. */
+  user_id: number | null;
   company_name: string;
   company_address: string;
   company_gst: string;
+  /** Two-digit GST state code of the seller; null until set. */
+  seller_state_code?: string | null;
   company_logo_url?: string;
   created_at: string;
   updated_at: string;
@@ -3393,20 +3434,63 @@ export interface InvoiceItem {
   gst_rate: number;
   cgst_amount?: number;
   sgst_amount?: number;
+  /** Null on legacy invoices and while tax is pending. */
+  igst_amount?: number | null;
   line_total?: number;
 }
 
-export type InvoiceStatus = "draft" | "sent";
+export type InvoiceStatus = "draft" | "sent" | "void";
+
+/**
+ * How an invoice may be changed. Zoho imports keep their own rules; sent
+ * Wraptron invoices are read-only and can only be voided. No status is a draft.
+ */
+export type InvoiceLockState = "zoho" | "draft" | "sent" | "void";
+
+export function invoiceLockState(
+  invoice: Pick<Invoice, "imported_from_zoho" | "status">,
+): InvoiceLockState {
+  if (invoice.imported_from_zoho === true) return "zoho";
+  const status = String(invoice.status ?? "").trim().toLowerCase();
+  if (!status || status === "draft") return "draft";
+  if (status === "void") return "void";
+  return "sent";
+}
+
+export type InvoiceEventType =
+  | "created"
+  | "converted_from_quote"
+  | "edited"
+  | "sent"
+  | "voided"
+  | "draft_deleted"
+  | "deleted";
+
+export interface InvoiceEvent {
+  id: number;
+  invoice_id: number;
+  invoice_number: string | null;
+  event_type: InvoiceEventType;
+  actor_user_id: number | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  occurred_at: string;
+  details: Record<string, unknown>;
+}
 
 export interface Invoice {
   id: number;
-  user_id: number;
+  /** Creator; null once that user has been deleted. */
+  user_id: number | null;
   invoice_number: string;
   customer_name: string;
   customer_address: string;
   customer_gst: string;
   payment_terms: string;
   place_of_supply: string;
+  place_of_supply_code?: string | null;
+  /** GST treatment snapshot taken when the invoice was saved. */
+  gst_treatment?: GstTreatment | null;
   invoice_date: string;
   due_date?: string;
   status?: string | null;
@@ -3414,12 +3498,25 @@ export interface Invoice {
   subtotal: number;
   cgst_total: number;
   sgst_total: number;
+  /** Null on legacy invoices; null on a version-1 invoice means tax is pending. */
+  igst_total?: number | null;
+  /** Manual line after tax; null when there is none. Included in total. */
+  round_off?: number | null;
   total: number;
+  /** Null: legacy calculation. 1: src/lib/gst-tax.ts. */
+  tax_calc_version?: number | null;
+  /** Seller state the tax was calculated with. */
+  seller_state_code?: string | null;
+  imported_from_zoho?: boolean;
   terms_and_conditions: string;
   authorized_signature: string;
   quote_id?: number | null;
   project_id?: number | null;
   project_name?: string | null;
+  voided_at?: string | null;
+  voided_by?: number | null;
+  voided_by_name?: string | null;
+  void_reason?: string | null;
   created_at: string;
   updated_at: string;
   items?: InvoiceItem[];
@@ -3431,11 +3528,15 @@ export interface CreateInvoiceInput {
   customer_gst: string;
   payment_terms?: string;
   place_of_supply?: string;
+  place_of_supply_code?: string | null;
+  gst_treatment?: GstTreatment | null;
   invoice_date?: string;
   due_date?: string;
   project_id?: number | null;
   terms_and_conditions?: string;
   authorized_signature?: string;
+  /** Omit to keep the stored value; null or "" clears it. */
+  round_off?: string | number | null;
   items: Array<{
     item_description: string;
     hsn: string;
@@ -3570,6 +3671,7 @@ export const invoiceSettingsApi = {
     company_address: string;
     company_gst: string;
     company_logo_url?: string;
+    seller_state_code?: string | null;
   }): Promise<InvoiceSettings> => {
     return fetchApi<InvoiceSettings>("/api/invoice-settings", {
       method: "PUT",
@@ -3625,6 +3727,9 @@ export interface Quote {
   customer_gst?: string;
   invoice_id?: number | null;
   invoice_number?: string | null;
+  invoice_status?: string | null;
+  /** The linked invoice with its own amounts, once it has been sent (never void). */
+  issued_invoice?: Invoice | null;
   created_at: string;
   updated_at: string;
   items?: QuoteItem[];
@@ -3724,15 +3829,17 @@ export const quotesApi = {
   },
   convertToInvoice: async (
     id: number,
+    idempotencyKey?: string,
   ): Promise<{
     quote: Quote;
-    invoice: { id: number; invoice_number: string; status?: string };
+    invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
   }> => {
     return fetchApi<{
       quote: Quote;
-      invoice: { id: number; invoice_number: string; status?: string };
+      invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
     }>(`/api/quotes/${id}/convert`, {
       method: "POST",
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
   },
   downloadPdf: async (id: number): Promise<Blob> => {
@@ -3801,10 +3908,14 @@ export const invoicesApi = {
   getById: async (id: number): Promise<Invoice> => {
     return fetchApi<Invoice>(`/api/invoices/${id}`);
   },
-  create: async (data: CreateInvoiceInput): Promise<Invoice> => {
+  create: async (
+    data: CreateInvoiceInput,
+    idempotencyKey?: string,
+  ): Promise<Invoice> => {
     return fetchApi<Invoice>("/api/invoices", {
       method: "POST",
       body: JSON.stringify(data),
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
   },
   update: async (id: number, data: CreateInvoiceInput): Promise<Invoice> => {
@@ -3813,9 +3924,18 @@ export const invoicesApi = {
       body: JSON.stringify(data),
     });
   },
+  void: async (id: number, reason: string): Promise<Invoice> => {
+    return fetchApi<Invoice>(`/api/invoices/${id}/void`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+  getEvents: async (id: number): Promise<{ data: InvoiceEvent[] }> => {
+    return fetchApi<{ data: InvoiceEvent[] }>(`/api/invoices/${id}/events`);
+  },
   updateStatus: async (
     id: number,
-    status: InvoiceStatus,
+    status: Exclude<InvoiceStatus, "void">,
   ): Promise<{ id: number; invoice_number: string; status: string }> => {
     return fetchApi<{ id: number; invoice_number: string; status: string }>(
       `/api/invoices/${id}/status`,
@@ -3855,7 +3975,8 @@ export interface BillItem {
 
 export interface Bill {
   id: number;
-  user_id: number;
+  /** Creator; null once that user has been deleted. */
+  user_id: number | null;
   bill_number: string;
   vendor_name: string;
   vendor_address: string;
@@ -4692,9 +4813,14 @@ export const adminApi = {
     });
   },
 
-  // Delete user
-  deleteUser: async (id: number): Promise<void> => {
-    return fetchApi<void>(`/api/admin/users/${id}`, {
+  // Deactivate user. Fails with 409 (code "user_owns_integrations") when the
+  // user owns active Zoho/GitHub connections, unless confirm is true.
+  deleteUser: async (
+    id: number,
+    options?: { confirm?: boolean },
+  ): Promise<void> => {
+    const query = options?.confirm ? "?confirm=true" : "";
+    return fetchApi<void>(`/api/admin/users/${id}${query}`, {
       method: "DELETE",
     });
   },

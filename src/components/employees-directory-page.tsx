@@ -50,7 +50,7 @@ type ViewMode = "list" | "card" | "kanban";
 
 function EmployeeKanbanCard({ employee }: { employee: Employee }) {
   return (
-    <Card className="cursor-grab border border-border bg-card shadow-none active:cursor-grabbing">
+    <Card className="border border-border bg-card shadow-none">
       <CardContent className="p-3">
         <div className="flex items-start gap-3">
           <Avatar className="h-9 w-9 shrink-0">

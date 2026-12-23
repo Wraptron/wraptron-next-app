@@ -45,6 +45,7 @@ import {
 import { Loader2, ChevronsUpDown, Plus, X } from "lucide-react";
 import { dealsApi, contactsApi, companiesApi, type Deal, type CreateDealInput, type CreateContactInput, type CreateCompanyInput, type Contact, type Company } from "@/lib/api";
 import { useCurrency } from "@/contexts/currency-context";
+import { usePermission } from "@/hooks/use-permission";
 import { DEFAULT_DEAL_STAGES, useSalesStages } from "@/hooks/use-sales-stages";
 
 const MAIN_CONTENT_PORTAL_ID = "main-content-portal";
@@ -74,6 +75,8 @@ export function DealFormSheet({
   deal,
 }: DealFormSheetProps) {
   const { currency: defaultCurrency } = useCurrency();
+  const can = usePermission();
+  const canCreateCompany = can("sales.create");
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState(initialFormState);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -91,7 +94,11 @@ export function DealFormSheet({
     email: "",
     mobile: "",
   });
-  const [newCompany, setNewCompany] = useState({ name: "", company_name: "" });
+  const [newCompany, setNewCompany] = useState({
+    company_name: "",
+    contact_name: "",
+    phone: "",
+  });
   const setSheetOpen = useSheetPush()?.setSheetOpen;
   const { stageNames, defaultStageName, loading: stagesLoading } =
     useSalesStages(open);
@@ -280,21 +287,24 @@ export function DealFormSheet({
   };
 
   const handleCreateCompany = async () => {
-    const name = newCompany.name.trim();
-    if (!name) {
-      alert("Name is required.");
+    const companyName = newCompany.company_name.trim();
+    const contactName = newCompany.contact_name.trim();
+    if (!companyName) {
+      alert("Company name is required.");
       return;
     }
     setCreateCompanyLoading(true);
     try {
+      const phone = newCompany.phone.trim();
       const payload: CreateCompanyInput = {
-        name,
-        company_name: newCompany.company_name.trim() || undefined,
+        name: contactName || companyName,
+        company_name: companyName,
+        ...(phone ? { phone } : {}),
       };
       const created = await companiesApi.create(payload);
       setCompanies((prev) => [created, ...prev]);
       setCompany(created.company_id);
-      setNewCompany({ name: "", company_name: "" });
+      setNewCompany({ company_name: "", contact_name: "", phone: "" });
       setCreateCompanyOpen(false);
     } catch (err) {
       console.error("Failed to create company:", err);
@@ -457,22 +467,35 @@ export function DealFormSheet({
                             );
                           })}
                         </CommandGroup>
-                        <CommandGroup>
-                          <CommandItem
-                            onSelect={() => {
-                              setCompanyOpen(false);
-                              setCreateCompanyOpen(true);
-                            }}
-                            className="text-primary"
-                          >
-                            <Plus className="mr-2 h-4 w-4" />
-                            Create new company
-                          </CommandItem>
-                        </CommandGroup>
+                        {canCreateCompany && (
+                          <CommandGroup>
+                            <CommandItem
+                              onSelect={() => {
+                                setCompanyOpen(false);
+                                setCreateCompanyOpen(true);
+                              }}
+                              className="text-primary"
+                            >
+                              <Plus className="mr-2 h-4 w-4" />
+                              Create new company
+                            </CommandItem>
+                          </CommandGroup>
+                        )}
                       </CommandList>
                     </Command>
                   </PopoverContent>
                 </Popover>
+                {canCreateCompany && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Create company"
+                    onClick={() => setCreateCompanyOpen(true)}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                )}
                 {formData.company_id && (
                   <Button
                     type="button"
@@ -600,25 +623,36 @@ export function DealFormSheet({
               <DialogContent className="sm:max-w-[400px]">
                 <DialogHeader>
                   <DialogTitle>New company</DialogTitle>
-                  <DialogDescription>Add a company. Name is required.</DialogDescription>
+                  <DialogDescription>Add a company. Company name is required.</DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
                   <div className="space-y-2">
-                    <Label htmlFor="new-company-name">Name *</Label>
-                    <Input
-                      id="new-company-name"
-                      value={newCompany.name}
-                      onChange={(e) => setNewCompany((p) => ({ ...p, name: e.target.value }))}
-                      placeholder="Company or contact name"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="new-company-company_name">Company name</Label>
+                    <Label htmlFor="new-company-company_name">Company name *</Label>
                     <Input
                       id="new-company-company_name"
                       value={newCompany.company_name}
                       onChange={(e) => setNewCompany((p) => ({ ...p, company_name: e.target.value }))}
-                      placeholder="Legal or display name"
+                      placeholder="Company name"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="new-company-contact_name">Contact name</Label>
+                    <Input
+                      id="new-company-contact_name"
+                      value={newCompany.contact_name}
+                      onChange={(e) => setNewCompany((p) => ({ ...p, contact_name: e.target.value }))}
+                      placeholder="Contact name"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="new-company-phone">Phone</Label>
+                    <Input
+                      id="new-company-phone"
+                      type="tel"
+                      value={newCompany.phone}
+                      onChange={(e) => setNewCompany((p) => ({ ...p, phone: e.target.value }))}
+                      placeholder="Phone number"
                     />
                   </div>
                 </div>

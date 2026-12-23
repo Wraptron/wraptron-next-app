@@ -13,7 +13,9 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
-import { companiesApi, contactsApi, dealsApi, type Company, type CreateCompanyInput, type Contact, type Deal } from "@/lib/api";
+import { companiesApi, contactsApi, dealsApi, getApiFieldErrors, type Company, type CreateCompanyInput, type Contact, type Deal } from "@/lib/api";
+import { GstStateSelect, GstTreatmentSelect, GstinInput } from "@/components/gst-fields";
+import { isGstTreatment, requiresGstin, validatePartyGst, type GstTreatment } from "@/lib/gst";
 
 interface CompanyFormProps {
   company?: Company;
@@ -46,8 +48,17 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
   const [loading, setLoading] = useState(false);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
+  const contactNameForForm = (record?: { name?: string; company_name?: string }) =>
+    record?.name && record.name !== record.company_name ? record.name : "";
+
+  const gstFromCompany = (record?: Company) => ({
+    gst_treatment: isGstTreatment(record?.gst_treatment) ? record.gst_treatment : null,
+    state_code: record?.state_code ?? null,
+    tax_id: record?.tax_id ?? "",
+  });
+
   const [formData, setFormData] = useState<CreateCompanyInput>({
-    name: company?.name || "",
+    name: contactNameForForm(company),
     company_name: company?.company_name || "",
     phone: company?.phone || "",
     website: company?.website || "",
@@ -55,12 +66,15 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
     company_size: company?.company_size || "",
     contacts_associated: company?.contacts_associated || [],
     deals_associated: company?.deals_associated || [],
+    ...gstFromCompany(company),
   });
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (company) {
       setFormData({
-        name: company.name || "",
+        name: contactNameForForm(company),
         company_name: company.company_name || "",
         phone: company.phone || "",
         website: company.website || "",
@@ -68,9 +82,30 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
         company_size: company.company_size || "",
         contacts_associated: company.contacts_associated || [],
         deals_associated: company.deals_associated || [],
+        ...gstFromCompany(company),
       });
+      setFieldErrors({});
     }
   }, [company]);
+
+  const treatment = (formData.gst_treatment ?? null) as GstTreatment | null;
+
+  const setGst = (patch: Partial<CreateCompanyInput>) => {
+    setFormData((prev) => {
+      const next = { ...prev, ...patch };
+      if (next.gst_treatment === "export") next.state_code = null;
+      return next;
+    });
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(patch)) delete next[key];
+      if ("gst_treatment" in patch) {
+        delete next.state_code;
+        delete next.tax_id;
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const fetchOptions = async () => {
@@ -90,18 +125,34 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    const gstErrors = validatePartyGst(
+      {
+        gst_treatment: treatment,
+        state_code: formData.state_code ?? null,
+        gstin: formData.tax_id ?? null,
+      },
+      "tax_id",
+    );
+    setFieldErrors(gstErrors);
+    if (Object.keys(gstErrors).length > 0) return;
+
     setLoading(true);
     try {
-      // Ensure name is set (backend requires it, use company_name if name is empty)
+      const companyName = (formData.company_name || "").trim();
+      const contactName = (formData.name || "").trim();
       const dataToSend: CreateCompanyInput = {
-        name: formData.name || formData.company_name || "Company",
-        company_name: formData.company_name || undefined,
+        name: contactName || companyName || "Company",
+        company_name: companyName || undefined,
         phone: formData.phone || undefined,
         website: formData.website || undefined,
         industry: formData.industry || undefined,
         company_size: formData.company_size || undefined,
         contacts_associated: formData.contacts_associated || [],
         deals_associated: formData.deals_associated || [],
+        gst_treatment: treatment,
+        state_code: formData.state_code ?? null,
+        tax_id: (formData.tax_id ?? "").trim(),
       };
       
       // Remove undefined fields when creating (not updating)
@@ -121,15 +172,22 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
       onSuccess();
     } catch (error) {
       console.error("Error saving company:", error);
-      alert("Failed to save company. Please try again.");
+      const serverFieldErrors = getApiFieldErrors(error);
+      if (Object.keys(serverFieldErrors).length > 0) {
+        setFieldErrors(serverFieldErrors);
+      } else {
+        setFormError("Failed to save company. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 max-h-[80vh] overflow-y-auto">
-      <div>
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <FormSection>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="space-y-1.5">
         <Label htmlFor="company_name">Company Name *</Label>
         <Input
           id="company_name"
@@ -139,7 +197,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
         />
       </div>
 
-      <div>
+      <div className="space-y-1.5">
         <Label htmlFor="name">Contact Name</Label>
         <Input
           id="name"
@@ -147,9 +205,10 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
           onChange={(e) => setFormData({ ...formData, name: e.target.value })}
         />
       </div>
+      </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
           <Label htmlFor="phone">Phone</Label>
           <Input
             id="phone"
@@ -158,7 +217,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
             onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
           />
         </div>
-        <div>
+        <div className="space-y-1.5">
           <Label htmlFor="website">Website</Label>
           <Input
             id="website"
@@ -170,14 +229,14 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
           <Label htmlFor="industry">Industry</Label>
           <Select
             value={formData.industry || ""}
             onValueChange={(value) => setFormData({ ...formData, industry: value })}
           >
-            <SelectTrigger>
+            <SelectTrigger id="industry" className="w-full">
               <SelectValue placeholder="Select industry" />
             </SelectTrigger>
             <SelectContent>
@@ -189,13 +248,13 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
             </SelectContent>
           </Select>
         </div>
-        <div>
+        <div className="space-y-1.5">
           <Label htmlFor="company_size">Company Size</Label>
           <Select
             value={formData.company_size || ""}
             onValueChange={(value) => setFormData({ ...formData, company_size: value })}
           >
-            <SelectTrigger>
+            <SelectTrigger id="company_size" className="w-full">
               <SelectValue placeholder="Select size" />
             </SelectTrigger>
             <SelectContent>
@@ -209,7 +268,45 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
         </div>
       </div>
 
-      <div>
+      </FormSection>
+
+      <FormSection
+        title="GST details"
+        description="Used to fill in place of supply and GST treatment on invoices."
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <GstTreatmentSelect
+            id="company_gst_treatment"
+            value={treatment}
+            onChange={(value) => setGst({ gst_treatment: value })}
+            error={fieldErrors.gst_treatment}
+            allowEmpty
+          />
+          <GstStateSelect
+            id="company_state_code"
+            label="State"
+            value={formData.state_code ?? null}
+            onChange={(code) => setGst({ state_code: code })}
+            error={fieldErrors.state_code}
+            disabled={treatment === "export"}
+            allowEmpty
+            hint={treatment === "export" ? "Export companies are outside India" : undefined}
+          />
+        </div>
+        <GstinInput
+          id="company_tax_id"
+          label={requiresGstin(treatment) ? "GSTIN" : "GSTIN / Tax ID"}
+          value={formData.tax_id ?? ""}
+          onChange={(value) => setGst({ tax_id: value })}
+          error={fieldErrors.tax_id}
+          required={requiresGstin(treatment)}
+          placeholder={treatment === "export" ? "Foreign tax ID (optional)" : "33ABCDE1234F1Z5"}
+        />
+      </FormSection>
+
+      <FormSection title="Associations">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="space-y-1.5">
         <Label htmlFor="contacts">Contacts Associated</Label>
         <Select
           value=""
@@ -223,7 +320,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
             }
           }}
         >
-          <SelectTrigger>
+          <SelectTrigger id="contacts" className="w-full">
             <SelectValue placeholder="Select contacts" />
           </SelectTrigger>
           <SelectContent>
@@ -267,7 +364,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
         )}
       </div>
 
-      <div>
+      <div className="space-y-1.5">
         <Label htmlFor="deals">Deals Associated</Label>
         <Select
           value=""
@@ -281,7 +378,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
             }
           }}
         >
-          <SelectTrigger>
+          <SelectTrigger id="deals" className="w-full">
             <SelectValue placeholder="Select deals" />
           </SelectTrigger>
           <SelectContent>
@@ -320,8 +417,16 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
           </div>
         )}
       </div>
+      </div>
+      </FormSection>
 
-      <div className="flex justify-end gap-2 pt-4">
+      {/* Sticks to the bottom of the dialog's scroll area (DialogContent has p-6). */}
+      <div className="sticky -bottom-6 z-10 -mx-6 -mb-6 flex items-center justify-end gap-2 border-t bg-background px-6 py-4">
+        {(formError || Object.keys(fieldErrors).length > 0) && (
+          <p className="mr-auto text-sm text-destructive" role="alert">
+            {formError ?? "Please fix the highlighted GST fields."}
+          </p>
+        )}
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
@@ -330,5 +435,29 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
         </Button>
       </div>
     </form>
+  );
+}
+
+function FormSection({
+  title,
+  description,
+  children,
+}: {
+  title?: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-4">
+      {title && (
+        <div className="border-b pb-2">
+          <h3 className="text-sm font-semibold">{title}</h3>
+          {description && (
+            <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+          )}
+        </div>
+      )}
+      {children}
+    </section>
   );
 }

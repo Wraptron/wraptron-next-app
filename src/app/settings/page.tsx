@@ -4,7 +4,11 @@ import { PageShell } from "@/components/page-shell";
 import React, { useState, useEffect } from "react";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { useCurrency } from "@/contexts/currency-context";
+import { usePermission } from "@/hooks/use-permission";
+import { GstFieldError, GstStateSelect } from "@/components/gst-fields";
+import { validateSellerGst } from "@/lib/gst";
 import {
+  getApiFieldErrors,
   githubApi,
   salesStagesApi,
   projectStatusesApi,
@@ -87,6 +91,8 @@ const UI_LOCALE_KEY = "wraptron-ui-locale";
 
 export default function Settings() {
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canEditInvoiceSettings = can("settings.update");
   const { currency, setCurrency, formatCurrency } = useCurrency();
   const { theme, setTheme } = useTheme();
   const searchParams = useSearchParams();
@@ -151,8 +157,12 @@ export default function Settings() {
     company_address: "",
     company_gst: "",
     company_logo_url: "",
+    seller_state_code: null as string | null,
   });
   const [invoiceSettingsSaving, setInvoiceSettingsSaving] = useState(false);
+  const [invoiceSettingsErrors, setInvoiceSettingsErrors] = useState<
+    Record<string, string>
+  >({});
 
   useEffect(() => {
     setTitle("Settings");
@@ -210,6 +220,7 @@ export default function Settings() {
           company_address: data?.company_address || "",
           company_gst: data?.company_gst || "",
           company_logo_url: data?.company_logo_url || "",
+          seller_state_code: data?.seller_state_code ?? null,
         });
       } catch {
         // Best effort; keep form editable even if load fails.
@@ -701,6 +712,9 @@ export default function Settings() {
       setError("Invoice company name, address and GST are required");
       return;
     }
+    const gstErrors = validateSellerGst(invoiceSettingsForm);
+    setInvoiceSettingsErrors(gstErrors);
+    if (Object.keys(gstErrors).length > 0) return;
     setInvoiceSettingsSaving(true);
     setError(null);
     try {
@@ -710,10 +724,17 @@ export default function Settings() {
         company_gst: invoiceSettingsForm.company_gst.trim(),
         company_logo_url:
           invoiceSettingsForm.company_logo_url.trim() || undefined,
+        seller_state_code: invoiceSettingsForm.seller_state_code,
       });
       setInvoiceSettings(saved);
+      setInvoiceSettingsForm((p) => ({ ...p, company_gst: saved.company_gst }));
       setSuccessMessage("Invoice company settings saved.");
     } catch (err) {
+      const fieldErrors = getApiFieldErrors(err);
+      if (Object.keys(fieldErrors).length > 0) {
+        setInvoiceSettingsErrors(fieldErrors);
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Failed to save invoice settings",
       );
@@ -890,6 +911,7 @@ export default function Settings() {
                 <Label htmlFor="invoice-company-name">Company name *</Label>
                 <Input
                   id="invoice-company-name"
+                  disabled={!canEditInvoiceSettings}
                   value={invoiceSettingsForm.company_name}
                   onChange={(e) =>
                     setInvoiceSettingsForm((p) => ({
@@ -900,16 +922,47 @@ export default function Settings() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="invoice-company-gst">GST *</Label>
+                <Label htmlFor="invoice-company-gst">GSTIN *</Label>
                 <Input
                   id="invoice-company-gst"
+                  disabled={!canEditInvoiceSettings}
                   value={invoiceSettingsForm.company_gst}
-                  onChange={(e) =>
+                  className="font-mono"
+                  aria-invalid={!!invoiceSettingsErrors.company_gst}
+                  aria-describedby={
+                    invoiceSettingsErrors.company_gst
+                      ? "invoice-company-gst-error"
+                      : undefined
+                  }
+                  onChange={(e) => {
                     setInvoiceSettingsForm((p) => ({
                       ...p,
                       company_gst: e.target.value,
-                    }))
-                  }
+                    }));
+                    setInvoiceSettingsErrors(({ company_gst: _, ...rest }) => rest);
+                  }}
+                />
+                <GstFieldError
+                  id="invoice-company-gst"
+                  message={invoiceSettingsErrors.company_gst}
+                />
+              </div>
+              <div className="space-y-2">
+                <GstStateSelect
+                  id="invoice-seller-state"
+                  label="Seller state (GST)"
+                  value={invoiceSettingsForm.seller_state_code}
+                  disabled={!canEditInvoiceSettings}
+                  allowEmpty
+                  error={invoiceSettingsErrors.seller_state_code}
+                  hint="Used for place of supply. The GSTIN must start with this code."
+                  onChange={(code) => {
+                    setInvoiceSettingsForm((p) => ({
+                      ...p,
+                      seller_state_code: code,
+                    }));
+                    setInvoiceSettingsErrors({});
+                  }}
                 />
               </div>
               <div className="space-y-2 md:col-span-2">
@@ -917,6 +970,7 @@ export default function Settings() {
                 <Textarea
                   id="invoice-company-address"
                   rows={3}
+                  disabled={!canEditInvoiceSettings}
                   value={invoiceSettingsForm.company_address}
                   onChange={(e) =>
                     setInvoiceSettingsForm((p) => ({
@@ -930,6 +984,7 @@ export default function Settings() {
                 <Label htmlFor="invoice-company-logo-url">Logo URL</Label>
                 <Input
                   id="invoice-company-logo-url"
+                  disabled={!canEditInvoiceSettings}
                   placeholder="https://... or data:image/png;base64,..."
                   value={invoiceSettingsForm.company_logo_url}
                   onChange={(e) =>
@@ -942,12 +997,19 @@ export default function Settings() {
               </div>
             </div>
             <div className="mt-4 flex items-center gap-3">
-              <Button
-                onClick={handleSaveInvoiceSettings}
-                disabled={invoiceSettingsSaving}
-              >
-                {invoiceSettingsSaving ? "Saving..." : "Save invoice settings"}
-              </Button>
+              {canEditInvoiceSettings ? (
+                <Button
+                  onClick={handleSaveInvoiceSettings}
+                  disabled={invoiceSettingsSaving}
+                >
+                  {invoiceSettingsSaving ? "Saving..." : "Save invoice settings"}
+                </Button>
+              ) : (
+                <span className="text-sm text-muted-foreground">
+                  Only members with settings update permission can change these
+                  details.
+                </span>
+              )}
               {invoiceSettings?.updated_at && (
                 <span className="text-sm text-muted-foreground">
                   Last updated: {formatDate(invoiceSettings.updated_at)}

@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
-import { invoicesApi, type Invoice } from "@/lib/api";
+import { usePermission } from "@/hooks/use-permission";
+import { invoiceLockState, invoicesApi, type Invoice } from "@/lib/api";
 import {
   CollectionView,
   type CollectionColumn,
@@ -23,6 +24,7 @@ import {
 import { CollectionFilterControls } from "@/components/collection-filters";
 import { useCollectionPageFilters } from "@/components/collection-page-filters";
 import { useCollectionData } from "@/hooks/use-collection-data";
+import { mutateResource } from "@/lib/swr";
 import { getCollectionFilterDefinitions } from "@/lib/collection-filter-definitions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -184,7 +186,7 @@ function invoiceToCollectionItem(invoice: Invoice): CollectionItem {
 function buildInvoiceColumns(
   invoices: Invoice[],
   onView: (invoice: Invoice) => void,
-  onDelete: (invoice: Invoice) => void,
+  onDelete?: (invoice: Invoice) => void,
 ): CollectionColumn[] {
   const byId = new Map(invoices.map((inv) => [inv.id, inv]));
 
@@ -277,20 +279,28 @@ function buildInvoiceColumns(
             >
               <Eye className="h-4 w-4" />
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-destructive hover:text-destructive"
-              onClick={() => onDelete(inv)}
-              aria-label={`Delete ${inv.invoice_number}`}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
+            {onDelete && isDeletable(inv) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => onDelete(inv)}
+                aria-label={`Delete ${inv.invoice_number}`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         );
       },
     },
   ];
+}
+
+/** Sent and void Wraptron invoices are kept; drafts and Zoho imports can be deleted. */
+function isDeletable(invoice: Invoice): boolean {
+  const state = invoiceLockState(invoice);
+  return state === "draft" || state === "zoho";
 }
 
 function InvoiceCard({
@@ -300,7 +310,7 @@ function InvoiceCard({
 }: {
   invoice: Invoice;
   onView: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }) {
   return (
     <Card className="transition-shadow hover:shadow-md">
@@ -337,14 +347,16 @@ function InvoiceCard({
             <Eye className="mr-1 h-4 w-4" />
             View
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive hover:text-destructive"
-            onClick={onDelete}
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          {onDelete && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              onClick={onDelete}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -354,6 +366,9 @@ function InvoiceCard({
 export default function AccountsInvoicesPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canCreate = can("invoices.create");
+  const canDelete = can("invoices.delete");
   const [viewMode, setViewMode] = useCollectionViewMode(
     "accounts_invoices_view_mode",
     "list",
@@ -372,7 +387,7 @@ export default function AccountsInvoicesPage() {
     invoicesApi.getAll,
     collectionFilters.apiParamsKey,
     collectionFilters.apiParams,
-    { limit: LIST_LIMIT },
+    { limit: LIST_LIMIT, resource: "/api/invoices" },
   );
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
@@ -415,6 +430,7 @@ export default function AccountsInvoicesPage() {
       await invoicesApi.delete(selected.id);
       setDeleteOpen(false);
       setSelected(null);
+      void mutateResource("/api/invoices");
       await fetchInvoices();
     } catch (err) {
       console.error("Failed to delete invoice:", err);
@@ -425,8 +441,9 @@ export default function AccountsInvoicesPage() {
   };
 
   const invoiceTableColumns = useMemo(
-    () => buildInvoiceColumns(invoices, openView, openDelete),
-    [invoices],
+    () =>
+      buildInvoiceColumns(invoices, openView, canDelete ? openDelete : undefined),
+    [invoices, canDelete],
   );
 
   const listDescription = loading
@@ -512,7 +529,7 @@ export default function AccountsInvoicesPage() {
             key={invoice.id}
             invoice={invoice}
             onView={() => openView(invoice)}
-            onDelete={() => openDelete(invoice)}
+            onDelete={canDelete && isDeletable(invoice) ? () => openDelete(invoice) : undefined}
           />
         ))}
       </div>
@@ -532,11 +549,15 @@ export default function AccountsInvoicesPage() {
         <CollectionPageToolbar
           viewMode={viewMode}
           onViewModeChange={setViewMode}
-          newAction={{
-            label: "New Invoice",
-            href: "/invoices/new",
-            ariaLabel: "Create new invoice",
-          }}
+          newAction={
+            canCreate
+              ? {
+                  label: "New Invoice",
+                  href: "/invoices/new",
+                  ariaLabel: "Create new invoice",
+                }
+              : undefined
+          }
           className="w-full lg:w-auto"
         >
           <Button
@@ -593,7 +614,7 @@ export default function AccountsInvoicesPage() {
         </div>
       )}
 
-      {showEmpty && viewMode !== "list" && (
+      {showEmpty && viewMode !== "list" && canCreate && (
         <div className="mt-8 text-center text-muted-foreground">
           <p>No invoices yet.</p>
           <Button

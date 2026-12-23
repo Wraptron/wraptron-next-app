@@ -2,10 +2,12 @@
 
 import { PageShell } from "@/components/page-shell";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
+  invoiceLockState,
   invoicesApi,
   type Invoice,
   type InvoiceItem,
@@ -33,6 +35,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Eye, Plus, Trash2, Pencil } from "lucide-react";
+
+/** Sent and void Wraptron invoices are read-only; drafts and Zoho imports are not. */
+function isChangeable(invoice: Invoice): boolean {
+  const state = invoiceLockState(invoice);
+  return state === "draft" || state === "zoho";
+}
 
 type InvoiceItemDraft = {
   item_description: string;
@@ -84,6 +92,7 @@ const money = (value: number) =>
 export default function InvoicesPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
   const [rows, setRows] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +100,8 @@ export default function InvoicesPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** Reused while the payload is unchanged, so a retried create cannot duplicate. */
+  const createAttempt = useRef<{ payload: string; key: string } | null>(null);
   const [editing, setEditing] = useState<Invoice | null>(null);
   const [selected, setSelected] = useState<Invoice | null>(null);
   const [draft, setDraft] = useState<InvoiceDraft>(emptyDraft);
@@ -206,7 +217,12 @@ export default function InvoicesPage() {
       if (editing) {
         await invoicesApi.update(editing.id, payload);
       } else {
-        await invoicesApi.create(payload);
+        const payloadJson = JSON.stringify(payload);
+        if (createAttempt.current?.payload !== payloadJson) {
+          createAttempt.current = { payload: payloadJson, key: crypto.randomUUID() };
+        }
+        await invoicesApi.create(payload, createAttempt.current.key);
+        createAttempt.current = null;
       }
       setFormOpen(false);
       setEditing(null);
@@ -244,10 +260,12 @@ export default function InvoicesPage() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle>Invoices</CardTitle>
-            <Button onClick={openCreate}>
-              <Plus className="h-4 w-4 mr-2" />
-              New Invoice
-            </Button>
+            {can("invoices.create") && (
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4 mr-2" />
+                New Invoice
+              </Button>
+            )}
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -278,20 +296,24 @@ export default function InvoicesPage() {
                             <Button variant="outline" size="sm" onClick={() => openView(row)}>
                               <Eye className="h-4 w-4" />
                             </Button>
-                            <Button variant="outline" size="sm" onClick={() => openEdit(row)}>
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="text-red-600 hover:text-red-700"
-                              onClick={() => {
-                                setSelected(row);
-                                setDeleteOpen(true);
-                              }}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            {can("invoices.update") && isChangeable(row) && (
+                              <Button variant="outline" size="sm" onClick={() => openEdit(row)}>
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                            )}
+                            {can("invoices.delete") && isChangeable(row) && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-red-600 hover:text-red-700"
+                                onClick={() => {
+                                  setSelected(row);
+                                  setDeleteOpen(true);
+                                }}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            )}
                           </div>
                         </TableCell>
                       </TableRow>

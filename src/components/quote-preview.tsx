@@ -98,11 +98,10 @@ export function QuotePreview({
   const adjustment = Number(quote.adjustment_amount || 0);
   const total = Number(quote.total || subtotal + taxTotal + adjustment);
 
-  const isInvoice =
-    Boolean(quote.invoice_id) && Boolean(quote.invoice_number);
-  const documentTitle = isInvoice ? "TAX INVOICE" : "QUOTATION";
-  const documentNumber =
-    (isInvoice ? quote.invoice_number : quote.quote_number) || "000000";
+  // A sent invoice is shown with InvoicePreview from its own amounts; this
+  // component only ever renders the quotation.
+  const documentTitle = "QUOTATION";
+  const documentNumber = quote.quote_number || "000000";
   const formattedDocumentNumber = documentNumber.startsWith("#")
     ? documentNumber
     : `# ${documentNumber}`;

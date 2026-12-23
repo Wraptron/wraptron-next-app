@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { companiesApi, contactsApi, type Company, type Contact } from "@/lib/api";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +66,7 @@ async function fetchLinkedContacts(company: Company): Promise<Contact[]> {
 export default function CompanyDetailPage() {
   const params = useParams();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
   const [company, setCompany] = useState<Company | null>(null);
   const [linkedContacts, setLinkedContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,7 +118,7 @@ export default function CompanyDetailPage() {
 
   useEffect(() => {
     if (company) {
-      setTitle(company.name || company.company_name || "Company");
+      setTitle(company.company_name || company.name || "Company");
     }
     return () => setTitle(null);
   }, [company, setTitle]);
@@ -142,7 +144,9 @@ export default function CompanyDetailPage() {
     );
   }
 
-  const displayName = company.name || company.company_name || "Unnamed";
+  const displayName = company.company_name || company.name || "Unnamed";
+  const contactName =
+    company.name && company.name !== company.company_name ? company.name : undefined;
   const phone = company.phone?.trim();
   const mail = company.email?.trim();
 
@@ -173,14 +177,16 @@ export default function CompanyDetailPage() {
                 </a>
               </Button>
             ) : null}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setEditDialogOpen(true)}
-            >
-              <Edit className="mr-1 h-4 w-4" />
-              Edit
-            </Button>
+            {can("sales.update") && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEditDialogOpen(true)}
+              >
+                <Edit className="mr-1 h-4 w-4" />
+                Edit
+              </Button>
+            )}
           </div>
         </div>
 
@@ -217,8 +223,8 @@ export default function CompanyDetailPage() {
                 )}
               </CardHeader>
               <CardContent className="space-y-1">
-                <DetailRow label="Display name" value={company.name} />
-                <DetailRow label="Legal name" value={company.company_name} />
+                <DetailRow label="Company name" value={company.company_name || company.name} />
+                <DetailRow label="Contact name" value={contactName} />
                 <DetailRow label="Email" value={company.email} />
                 <DetailRow label="Phone" value={company.phone} />
                 <DetailRow label="Website" value={company.website} />
@@ -285,7 +291,7 @@ export default function CompanyDetailPage() {
         </Tabs>
 
         <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
             <DialogHeader>
               <DialogTitle>Edit Company</DialogTitle>
             </DialogHeader>

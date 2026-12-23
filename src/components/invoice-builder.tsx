@@ -1,11 +1,33 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
+import { GstFieldError, GstStateSelect, GstTreatmentSelect } from "@/components/gst-fields";
+import {
+  EXPORT_PLACE_OF_SUPPLY,
+  GST_TREATMENT_LABELS,
+  isGstTreatment,
+  stateLabel,
+  validateInvoiceGst,
+  type GstTreatment,
+} from "@/lib/gst";
+import {
+  calculateInvoiceTax,
+  ROUND_OFF_WARNING_LIMIT,
+  roundOffNeedsWarning,
+  roundOffToNearestRupee,
+  taxSummaryRows,
+  type InvoiceTaxResult,
+} from "@/lib/gst-tax";
 import {
   companiesApi,
+  getApiFieldErrors,
   hsnCodesApi,
+  invoiceLockState,
+  invoiceSettingsApi,
   invoicesApi,
   productCategoriesApi,
   productsApi,
@@ -77,7 +99,10 @@ type InvoiceDraft = {
   customer_name: string;
   customer_address: string;
   customer_gst: string;
+  /** Free-text value saved before place-of-supply codes existed. */
   place_of_supply: string;
+  place_of_supply_code: string | null;
+  gst_treatment: GstTreatment | null;
   invoice_number: string;
   invoice_date: string;
   due_date: string;
@@ -85,6 +110,8 @@ type InvoiceDraft = {
   terms_and_conditions: string;
   customer_notes: string;
   quote_id: number | null;
+  /** "" = no round-off line. */
+  round_off: string;
   items: ItemDraft[];
 };
 
@@ -113,6 +140,8 @@ function blankDraft(): InvoiceDraft {
     customer_address: "",
     customer_gst: "",
     place_of_supply: "",
+    place_of_supply_code: null,
+    gst_treatment: null,
     invoice_number: "",
     invoice_date: new Date().toISOString().slice(0, 10),
     due_date: addDays(new Date().toISOString().slice(0, 10), 30),
@@ -120,6 +149,7 @@ function blankDraft(): InvoiceDraft {
     terms_and_conditions: "",
     customer_notes: "",
     quote_id: null,
+    round_off: "",
     items: [emptyItem()],
   };
 }
@@ -135,6 +165,14 @@ function companyAddress(company: Company) {
     .join(", ");
 }
 
+/** GST treatment and place of supply implied by the bill-to company. */
+function companyGstDefaults(company: Company | undefined) {
+  const treatment = isGstTreatment(company?.gst_treatment) ? company.gst_treatment : null;
+  const code =
+    treatment === "export" ? EXPORT_PLACE_OF_SUPPLY.code : company?.state_code ?? null;
+  return { gst_treatment: treatment, place_of_supply_code: code };
+}
+
 function invoiceToDraft(invoice: Invoice): InvoiceDraft {
   return {
     company_id: "",
@@ -142,6 +180,8 @@ function invoiceToDraft(invoice: Invoice): InvoiceDraft {
     customer_address: invoice.customer_address || "",
     customer_gst: invoice.customer_gst || "",
     place_of_supply: invoice.place_of_supply || "",
+    place_of_supply_code: invoice.place_of_supply_code ?? null,
+    gst_treatment: isGstTreatment(invoice.gst_treatment) ? invoice.gst_treatment : null,
     invoice_number: invoice.invoice_number || "",
     invoice_date: invoice.invoice_date?.slice(0, 10) || "",
     due_date:
@@ -151,6 +191,7 @@ function invoiceToDraft(invoice: Invoice): InvoiceDraft {
     terms_and_conditions: invoice.terms_and_conditions || "",
     customer_notes: "",
     quote_id: invoice.quote_id ?? null,
+    round_off: invoice.round_off != null ? String(Number(invoice.round_off)) : "",
     items:
       invoice.items && invoice.items.length > 0
         ? invoice.items.map((item) => ({
@@ -279,9 +320,22 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<InvoiceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [loadedInvoice, setLoadedInvoice] = useState<Invoice | null>(null);
+  /** undefined while unknown (settings not readable); null when not set. */
+  const [settingsSellerState, setSettingsSellerState] = useState<string | null | undefined>(
+    undefined,
+  );
 
   const isEdit = typeof invoiceId === "number" && !Number.isNaN(invoiceId);
   const listHref = "/sales/quotes?tab=invoices";
+  const can = usePermission();
+  const lockState = loadedInvoice ? invoiceLockState(loadedInvoice) : "draft";
+  const readOnly = isEdit && (lockState === "sent" || lockState === "void");
+  const canSave = !readOnly && (isEdit ? can("invoices.update") : can("invoices.create"));
+  const canSend = canSave && can("invoices.update");
+  /** Reused while the payload is unchanged, so a retried create cannot duplicate. */
+  const createAttempt = useRef<{ payload: string; key: string } | null>(null);
 
   useEffect(() => {
     setTitle(isEdit ? "Edit Invoice" : "New Invoice");
@@ -299,9 +353,11 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       setLoading(true);
       setError(null);
       try {
-        const [companyRes, projectRes, productRes, categoryRes, hsnRes, nextNumber] =
+        const [companyRes, projectRes, productRes, categoryRes, hsnRes, nextNumber, settings] =
           await Promise.all([
-            companiesApi.getAll({ limit: 1000 }),
+            companiesApi
+              .getAll({ limit: 1000 })
+              .catch(() => ({ data: [] as Company[] })),
             projectsApi.getAll({ limit: 1000 }),
             productsApi.getAll({ limit: 1000 }),
             productCategoriesApi.getAll(),
@@ -309,8 +365,12 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
             isEdit
               ? Promise.resolve(null)
               : invoicesApi.getNextNumber().catch(() => null),
+            invoiceSettingsApi.get().catch(() => undefined),
           ]);
         if (cancelled) return;
+        setSettingsSellerState(
+          settings === undefined ? undefined : settings?.seller_state_code ?? null,
+        );
         setCompanies(companyRes.data);
         setProjects(projectRes.data);
         setProducts(productRes.data ?? []);
@@ -320,6 +380,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
         if (isEdit && invoiceId) {
           const invoice = await invoicesApi.getById(invoiceId);
           if (cancelled) return;
+          setLoadedInvoice(invoice);
           const next = invoiceToDraft(invoice);
           const matched = companyRes.data.find(
             (company) =>
@@ -349,7 +410,16 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
     };
   }, [isEdit, invoiceId]);
 
-  const summary = useMemo(() => {
+  // Mirrors PUT /invoices/:id: invoices saved before GST calculation keep the
+  // old calculation, unless a draft (not imported from Zoho) gets a place of supply.
+  const legacyMode =
+    loadedInvoice !== null &&
+    loadedInvoice.tax_calc_version == null &&
+    (loadedInvoice.status !== "draft" ||
+      !!loadedInvoice.imported_from_zoho ||
+      !draft.place_of_supply_code);
+
+  const legacySummary = useMemo(() => {
     let subtotal = 0;
     let cgst = 0;
     let sgst = 0;
@@ -360,14 +430,115 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       cgst += gstAmount / 2;
       sgst += gstAmount / 2;
     }
-    return {
-      subtotal,
-      cgst,
-      sgst,
-      tax: cgst + sgst,
-      total: subtotal + cgst + sgst,
-    };
+    return { subtotal, cgst, sgst, total: subtotal + cgst + sgst };
   }, [draft.items]);
+
+  const sellerStateForTax =
+    loadedInvoice?.seller_state_code ?? settingsSellerState ?? null;
+  const taxInput = useMemo(
+    () => ({
+      seller_state_code: sellerStateForTax,
+      place_of_supply_code: draft.place_of_supply_code,
+      gst_treatment: draft.gst_treatment,
+      items: draft.items.map((item) => ({
+        quantity: item.quantity,
+        rate: item.rate,
+        gst_rate: item.gst_rate,
+      })),
+    }),
+    [sellerStateForTax, draft.place_of_supply_code, draft.gst_treatment, draft.items],
+  );
+  // Without the round-off: the base for the nearest-rupee helper.
+  const taxBeforeRoundOff: InvoiceTaxResult = useMemo(
+    () => calculateInvoiceTax(taxInput),
+    [taxInput],
+  );
+  const tax: InvoiceTaxResult = useMemo(
+    () => calculateInvoiceTax({ ...taxInput, round_off: draft.round_off }),
+    [taxInput, draft.round_off],
+  );
+  const hasRoundOffValue = draft.round_off.trim() !== "";
+  const roundOffWarning = !legacyMode && roundOffNeedsWarning(draft.round_off);
+  const nearestRupeeRoundOff =
+    taxBeforeRoundOff.status === "calculated"
+      ? roundOffToNearestRupee(taxBeforeRoundOff.total)
+      : null;
+  const roundOffStale =
+    hasRoundOffValue &&
+    tax.status === "calculated" &&
+    roundOffToNearestRupee(tax.total) !== 0;
+  const applyNearestRupee = () => {
+    if (nearestRupeeRoundOff === null) return;
+    setDraft((prev) => ({
+      ...prev,
+      round_off: nearestRupeeRoundOff === 0 ? "" : nearestRupeeRoundOff.toFixed(2),
+    }));
+    clearFieldErrors("round_off");
+  };
+  // Without read access to settings the seller state is unknown here; the
+  // server still calculates on save.
+  const sellerStateUnknown =
+    settingsSellerState === undefined && !loadedInvoice?.seller_state_code;
+  const taxPending =
+    !legacyMode &&
+    tax.status === "pending" &&
+    !(tax.reason === "seller_state_missing" && sellerStateUnknown);
+  const lineTaxErrors =
+    !legacyMode && tax.status === "invalid" ? tax.errors : {};
+
+  const summary = useMemo(() => {
+    if (legacyMode) {
+      return {
+        subtotal: legacySummary.subtotal,
+        rows: [
+          { label: "CGST", amount: legacySummary.cgst },
+          { label: "SGST", amount: legacySummary.sgst },
+        ],
+        total: legacySummary.total as number | null,
+        note: null as string | null,
+      };
+    }
+    if (tax.status === "calculated") {
+      const rows = taxSummaryRows(
+        tax.supply_type,
+        tax.lines.map((line) => ({
+          gst_rate: line.gst_rate,
+          cgst: line.cgst,
+          sgst: line.sgst,
+          igst: line.igst,
+        })),
+      );
+      return {
+        subtotal: tax.subtotal,
+        rows: rows.length > 0 ? rows : [{ label: "GST", amount: 0 }],
+        total: tax.total as number | null,
+        note: null,
+      };
+    }
+    if (tax.status === "pending") {
+      return {
+        subtotal: tax.subtotal,
+        rows: [],
+        total: tax.total as number | null,
+        note: taxPending ? tax.message : "Tax is calculated when you save.",
+      };
+    }
+    return {
+      subtotal: legacySummary.subtotal,
+      rows: [],
+      total: null,
+      note:
+        tax.status === "blocked"
+          ? tax.message
+          : tax.errors.round_off ?? "Fix the GST rate on the highlighted items.",
+    };
+  }, [legacyMode, legacySummary, tax, taxPending]);
+
+  const lineDisplayAmount = (item: ItemDraft, idx: number) =>
+    !legacyMode &&
+    (taxBeforeRoundOff.status === "calculated" || taxBeforeRoundOff.status === "pending")
+      ? taxBeforeRoundOff.lines[idx]?.amount ?? 0
+      : lineAmount(item);
 
   const categoryNameFor = (product: Product) =>
     product.category_name?.trim() ||
@@ -405,6 +576,31 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
     });
   };
 
+  const selectedCompany = companies.find(
+    (c) => String(c.company_id) === draft.company_id,
+  );
+  const companyTreatment = companyGstDefaults(selectedCompany).gst_treatment;
+  const treatmentLocked =
+    companyTreatment !== null && draft.gst_treatment === companyTreatment;
+
+  const clearFieldErrors = (...keys: string[]) => {
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      for (const key of keys) delete next[key];
+      return next;
+    });
+  };
+
+  const setTreatment = (treatment: GstTreatment | null) => {
+    setDraft((prev) => {
+      let code = prev.place_of_supply_code;
+      if (treatment === "export") code = EXPORT_PLACE_OF_SUPPLY.code;
+      else if (code === EXPORT_PLACE_OF_SUPPLY.code) code = null;
+      return { ...prev, gst_treatment: treatment, place_of_supply_code: code };
+    });
+    clearFieldErrors("gst_treatment", "place_of_supply_code", "customer_gst");
+  };
+
   const onSave = async (status: InvoiceStatus) => {
     const company = companies.find(
       (c) => String(c.company_id) === draft.company_id,
@@ -426,20 +622,52 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       return;
     }
 
+    const customerGst = draft.customer_gst.trim() || company?.tax_id?.trim() || "";
+    const gstErrors = validateInvoiceGst({
+      gst_treatment: draft.gst_treatment,
+      place_of_supply_code: draft.place_of_supply_code,
+      customer_gst: customerGst,
+    });
+    setFieldErrors(gstErrors);
+    if (Object.keys(gstErrors).length > 0) {
+      setError("Please fix the highlighted GST fields");
+      return;
+    }
+    if (!legacyMode) {
+      if (tax.status === "blocked") {
+        setFieldErrors({ gst_treatment: tax.message });
+        setError(tax.message);
+        return;
+      }
+      if (tax.status === "invalid") {
+        setFieldErrors(tax.errors);
+        setError(Object.values(tax.errors)[0]);
+        return;
+      }
+      if (status === "sent" && taxPending && tax.status === "pending") {
+        setError(tax.message);
+        return;
+      }
+    }
+
     const payload: CreateInvoiceInput = {
       customer_name: customerName,
       customer_address:
         draft.customer_address.trim() ||
         (company ? companyAddress(company) : ""),
-      customer_gst:
-        draft.customer_gst.trim() || company?.tax_id?.trim() || "",
+      customer_gst: customerGst,
       payment_terms: "Net 30",
-      place_of_supply: draft.place_of_supply.trim(),
+      place_of_supply: draft.place_of_supply_code
+        ? stateLabel(draft.place_of_supply_code)
+        : draft.place_of_supply.trim(),
+      place_of_supply_code: draft.place_of_supply_code,
+      gst_treatment: draft.gst_treatment,
       invoice_date: draft.invoice_date || undefined,
       due_date: draft.due_date || undefined,
       project_id: draft.project_id ? Number(draft.project_id) : null,
       terms_and_conditions: draft.terms_and_conditions.trim(),
       authorized_signature: "",
+      ...(legacyMode ? {} : { round_off: draft.round_off.trim() || null }),
       items: items.map((item) => ({
         item_description: item.item_description.trim(),
         hsn: item.hsn.trim(),
@@ -449,13 +677,20 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       })),
     };
 
+    if (saving !== null) return;
     setSaving(status);
     setError(null);
     try {
-      const saved =
-        isEdit && invoiceId
-          ? await invoicesApi.update(invoiceId, payload)
-          : await invoicesApi.create(payload);
+      let saved: Invoice;
+      if (isEdit && invoiceId) {
+        saved = await invoicesApi.update(invoiceId, payload);
+      } else {
+        const payloadJson = JSON.stringify(payload);
+        if (createAttempt.current?.payload !== payloadJson) {
+          createAttempt.current = { payload: payloadJson, key: crypto.randomUUID() };
+        }
+        saved = await invoicesApi.create(payload, createAttempt.current.key);
+      }
 
       if (status === "sent") {
         try {
@@ -475,6 +710,8 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
 
       router.push(listHref);
     } catch (e) {
+      const serverFieldErrors = getApiFieldErrors(e);
+      setFieldErrors(serverFieldErrors);
       setError(e instanceof Error ? e.message : "Failed to save invoice");
     } finally {
       setSaving(null);
@@ -486,6 +723,19 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       {error && (
         <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
           {error}
+        </div>
+      )}
+      {readOnly && invoiceId && (
+        <div
+          role="status"
+          className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          {lockState === "void"
+            ? "This invoice is void and can no longer be changed."
+            : "This invoice has been sent and can no longer be changed. Void it from the invoice page instead."}{" "}
+          <Link href={`/accounts/invoices/${invoiceId}`} className="font-medium underline">
+            Open invoice
+          </Link>
         </div>
       )}
 
@@ -543,7 +793,9 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                           ? companyAddress(company)
                           : prev.customer_address,
                         customer_gst: company?.tax_id?.trim() || prev.customer_gst,
+                        ...companyGstDefaults(company),
                       }));
+                      clearFieldErrors("gst_treatment", "place_of_supply_code", "customer_gst");
                     }}
                   >
                     <SelectTrigger className="h-9 w-full">
@@ -629,28 +881,92 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                   </FieldRow>
                 </div>
 
-                <FieldRow label="Place of Supply">
-                  <Input
-                    value={draft.place_of_supply}
-                    placeholder="Tamil Nadu (33)"
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        place_of_supply: e.target.value,
-                      }))
+                <FieldRow label="GST Treatment">
+                  {treatmentLocked && companyTreatment ? (
+                    <div className="flex h-9 items-center text-sm">
+                      {GST_TREATMENT_LABELS[companyTreatment]}
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        (from company)
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <GstTreatmentSelect
+                        id="invoice-gst-treatment"
+                        label=""
+                        value={draft.gst_treatment}
+                        onChange={setTreatment}
+                        error={fieldErrors.gst_treatment}
+                        allowEmpty
+                      />
+                      {selectedCompany && !companyTreatment && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          This company has no GST details yet. Add them on the
+                          company to fill this in automatically.
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {treatmentLocked && (
+                    <GstFieldError
+                      id="invoice-gst-treatment"
+                      message={fieldErrors.gst_treatment}
+                    />
+                  )}
+                </FieldRow>
+
+                <FieldRow
+                  label="Place of Supply"
+                  required={draft.gst_treatment !== null}
+                >
+                  <GstStateSelect
+                    id="invoice-place-of-supply"
+                    label=""
+                    value={draft.place_of_supply_code}
+                    includeExport={draft.gst_treatment === "export"}
+                    disabled={draft.gst_treatment === "export"}
+                    allowEmpty={draft.gst_treatment === null}
+                    placeholder="Select place of supply"
+                    error={fieldErrors.place_of_supply_code}
+                    hint={
+                      draft.gst_treatment === "export"
+                        ? "Export invoices are supplied outside India."
+                        : !draft.place_of_supply_code && draft.place_of_supply
+                          ? `Previously saved as "${draft.place_of_supply}". Choose a state to replace it.`
+                          : undefined
                     }
+                    onChange={(code) => {
+                      setDraft((prev) => ({ ...prev, place_of_supply_code: code }));
+                      clearFieldErrors("place_of_supply_code");
+                    }}
                   />
                 </FieldRow>
 
-                <FieldRow label="Customer GST">
+                <FieldRow
+                  label="Customer GSTIN"
+                  required={
+                    draft.gst_treatment === "registered" ||
+                    draft.gst_treatment === "sez"
+                  }
+                >
                   <Input
                     value={draft.customer_gst}
-                    onChange={(e) =>
+                    className="font-mono"
+                    aria-invalid={!!fieldErrors.customer_gst}
+                    aria-describedby={
+                      fieldErrors.customer_gst ? "invoice-customer-gst-error" : undefined
+                    }
+                    onChange={(e) => {
                       setDraft((prev) => ({
                         ...prev,
                         customer_gst: e.target.value,
-                      }))
-                    }
+                      }));
+                      clearFieldErrors("customer_gst");
+                    }}
+                  />
+                  <GstFieldError
+                    id="invoice-customer-gst"
+                    message={fieldErrors.customer_gst}
                   />
                 </FieldRow>
               </section>
@@ -758,10 +1074,21 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                               }
                               placeholder="HSN tax"
                               className="bg-muted"
+                              aria-invalid={
+                                !!(lineTaxErrors[`items.${idx}.gst_rate`] ||
+                                  fieldErrors[`items.${idx}.gst_rate`])
+                              }
+                            />
+                            <GstFieldError
+                              id={`invoice-item-${idx}-gst-rate`}
+                              message={
+                                lineTaxErrors[`items.${idx}.gst_rate`] ||
+                                fieldErrors[`items.${idx}.gst_rate`]
+                              }
                             />
                           </TableCell>
                           <TableCell className="pt-3 text-right align-top text-sm font-medium tabular-nums">
-                            {money(lineAmount(item))}
+                            {money(lineDisplayAmount(item, idx))}
                           </TableCell>
                           <TableCell className="align-top">
                             <Button
@@ -829,18 +1156,96 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                         {money(summary.subtotal)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span>CGST</span>
-                      <span className="tabular-nums">{money(summary.cgst)}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span>SGST</span>
-                      <span className="tabular-nums">{money(summary.sgst)}</span>
-                    </div>
+                    {summary.rows.map((row) => (
+                      <div key={row.label} className="flex items-center justify-between">
+                        <span>{row.label}</span>
+                        <span className="tabular-nums">{money(row.amount)}</span>
+                      </div>
+                    ))}
+                    {!legacyMode && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label htmlFor="invoice-round-off" className="text-sm font-normal">
+                            Round off
+                          </Label>
+                          <Input
+                            id="invoice-round-off"
+                            className="h-8 w-28 text-right tabular-nums"
+                            type="number"
+                            step="0.01"
+                            placeholder="0.00"
+                            value={draft.round_off}
+                            aria-invalid={!!(fieldErrors.round_off || lineTaxErrors.round_off)}
+                            aria-describedby={
+                              fieldErrors.round_off ? "invoice-round-off-error" : undefined
+                            }
+                            onChange={(e) => {
+                              setDraft((prev) => ({ ...prev, round_off: e.target.value }));
+                              clearFieldErrors("round_off");
+                            }}
+                          />
+                        </div>
+                        <div className="flex justify-end">
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 text-xs"
+                            disabled={nearestRupeeRoundOff === null}
+                            title={
+                              nearestRupeeRoundOff === null
+                                ? "Available once tax is calculated"
+                                : undefined
+                            }
+                            onClick={applyNearestRupee}
+                          >
+                            Round to nearest ₹
+                          </Button>
+                        </div>
+                        <GstFieldError
+                          id="invoice-round-off"
+                          message={fieldErrors.round_off}
+                        />
+                        {roundOffWarning && (
+                          <p
+                            role="status"
+                            className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                          >
+                            Round-off is more than ₹{ROUND_OFF_WARNING_LIMIT}. Check that
+                            this amount is intended.
+                          </p>
+                        )}
+                        {roundOffStale && !roundOffWarning && (
+                          <p className="text-xs text-muted-foreground">
+                            The total is no longer a whole rupee. Use &ldquo;Round to
+                            nearest ₹&rdquo; to update the round-off.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {summary.note && (
+                      <p
+                        className={cn(
+                          "rounded-md px-3 py-2 text-xs",
+                          taxPending || tax.status === "blocked" || tax.status === "invalid"
+                            ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {summary.note}
+                      </p>
+                    )}
+                    {legacyMode && isEdit && (
+                      <p className="text-xs text-muted-foreground">
+                        This invoice keeps the tax calculation it was created with.
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center justify-between bg-primary px-4 py-3 text-base font-semibold text-primary-foreground">
                     <span>Total (₹)</span>
-                    <span className="tabular-nums">{money(summary.total)}</span>
+                    <span className="tabular-nums">
+                      {summary.total === null ? "—" : money(summary.total)}
+                    </span>
                   </div>
                 </div>
                 <div className="space-y-2 rounded-xl border bg-muted/15 p-4">
@@ -864,21 +1269,35 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/20 px-3 py-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={saving !== null}
-                    onClick={() => onSave("draft")}
-                  >
-                    {saving === "draft" ? "Saving..." : "Save as Draft"}
-                  </Button>
-                  <Button
-                    type="button"
-                    disabled={saving !== null}
-                    onClick={() => onSave("sent")}
-                  >
-                    {saving === "sent" ? "Sending..." : "Save and Send"}
-                  </Button>
+                  {canSave ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={saving !== null}
+                      onClick={() => onSave("draft")}
+                    >
+                      {saving === "draft" ? "Saving..." : "Save as Draft"}
+                    </Button>
+                  ) : readOnly ? (
+                    <span className="text-sm text-muted-foreground">
+                      {lockState === "void" ? "Void invoices" : "Sent invoices"} are read-only.
+                    </span>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">
+                      You don&apos;t have permission to{" "}
+                      {isEdit ? "edit invoices" : "create invoices"}.
+                    </span>
+                  )}
+                  {canSend && (
+                    <Button
+                      type="button"
+                      disabled={saving !== null || taxPending}
+                      title={taxPending && tax.status === "pending" ? tax.message : undefined}
+                      onClick={() => onSave("sent")}
+                    >
+                      {saving === "sent" ? "Sending..." : "Save and Send"}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="outline"

@@ -20,7 +20,11 @@ import type { AttendanceSession } from "@/lib/api";
 type WorkspaceDashboardMetricsProps = {
   assignedTasksCount: number;
   completedTasksCount: number;
+  /** When true, tiles show "—" instead of a misleading 0. */
+  countsLoading?: boolean;
   sessions: AttendanceSession[];
+  /** When true, chart area shows a skeleton while sessions load. */
+  sessionsLoading?: boolean;
 };
 
 type ChartKey = "assigned" | "completed";
@@ -42,7 +46,9 @@ const chartConfig = {
 export function WorkspaceDashboardMetrics({
   assignedTasksCount,
   completedTasksCount,
+  countsLoading = false,
   sessions,
+  sessionsLoading = false,
 }: WorkspaceDashboardMetricsProps) {
   const [activeMetric, setActiveMetric] = React.useState<ChartKey>("assigned");
 
@@ -105,7 +111,7 @@ export function WorkspaceDashboardMetrics({
                   {chartConfig[metric].label}
                 </span>
                 <span className="text-lg leading-none font-bold sm:text-3xl">
-                  {item.value.toLocaleString()}
+                  {countsLoading ? "—" : item.value.toLocaleString()}
                 </span>
               </button>
             );
@@ -113,7 +119,12 @@ export function WorkspaceDashboardMetrics({
         </div>
       </CardHeader>
       <CardContent className="px-2 sm:p-6">
-        {chartData.length === 0 ? (
+        {sessionsLoading ? (
+          <div
+            className="mx-2 my-4 h-[250px] animate-pulse rounded-md bg-muted/40 sm:mx-0"
+            aria-hidden
+          />
+        ) : chartData.length === 0 ? (
           <p className="px-4 py-6 text-sm text-muted-foreground">
             No attendance records yet.
           </p>

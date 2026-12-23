@@ -31,6 +31,7 @@ import {
   type Product,
   type StaffManagerUser,
 } from "@/lib/api";
+import { mutateResource } from "@/lib/swr";
 
 const NONE = "__none__";
 
@@ -235,6 +236,7 @@ export function ProjectFormSheet({
       } else {
         await projectsApi.create(payload);
       }
+      await mutateResource("/api/projects");
       handleOpenChange(false);
       onSuccess();
     } catch (err) {

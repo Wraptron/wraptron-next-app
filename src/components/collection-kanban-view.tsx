@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   DndContext,
@@ -11,6 +11,8 @@ import {
   useDroppable,
   useSensor,
   useSensors,
+  type DraggableAttributes,
+  type DraggableSyntheticListeners,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
@@ -23,6 +25,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { GripVertical } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { CollectionItem } from "@/components/collection-view";
@@ -94,13 +97,25 @@ function findColumn(
   return undefined;
 }
 
+const KanbanHandleModeContext = React.createContext(false);
+
 function DefaultKanbanCard({ item }: { item: CollectionItem }) {
+  const handleMode = useContext(KanbanHandleModeContext);
+
   return (
-    <Card className="cursor-grab gap-0 rounded-lg border border-border bg-card py-0 text-card-foreground shadow-none active:cursor-grabbing">
+    <Card
+      className={cn(
+        "gap-0 rounded-lg border border-border bg-card py-0 text-card-foreground shadow-none",
+        handleMode && "cursor-pointer",
+      )}
+    >
       <CardContent className="p-3">
-        <h4 className="line-clamp-2 text-sm font-semibold text-foreground">
-          {item.title}
-        </h4>
+        <div className="flex items-start gap-1">
+          {handleMode ? <KanbanDragHandle /> : null}
+          <h4 className="min-w-0 flex-1 line-clamp-2 text-sm font-semibold text-foreground">
+            {item.title}
+          </h4>
+        </div>
         {item.description != null && item.description !== "" && (
           <div className="mt-2 truncate text-xs text-muted-foreground">
             {item.description}
@@ -114,6 +129,105 @@ function DefaultKanbanCard({ item }: { item: CollectionItem }) {
         {item.actions && <div className="mt-2">{item.actions}</div>}
       </CardContent>
     </Card>
+  );
+}
+
+type KanbanDragActivator = {
+  setActivatorNodeRef: (element: HTMLElement | null) => void;
+  attributes: DraggableAttributes;
+  listeners: DraggableSyntheticListeners;
+  isDragging: boolean;
+  disabled: boolean;
+};
+
+const KanbanDragActivatorContext = React.createContext<KanbanDragActivator | null>(
+  null,
+);
+
+function callDragListener(
+  listeners: DraggableSyntheticListeners,
+  name: string,
+  event: React.SyntheticEvent,
+) {
+  const handler = listeners?.[name];
+  if (typeof handler === "function") {
+    handler(event);
+  }
+}
+
+export type KanbanDragHandleBindings = {
+  setActivatorNodeRef: (element: HTMLElement | null) => void;
+  attributes: DraggableAttributes;
+  listeners: DraggableSyntheticListeners;
+  isDragging: boolean;
+};
+
+/** 20×20 grip. Listeners attach only while a board is actually draggable. */
+export function KanbanDragHandle({
+  label = "Drag card",
+  setActivatorNodeRef,
+  attributes,
+  listeners: listenersProp,
+  isDragging,
+}: {
+  label?: string;
+} & Partial<KanbanDragHandleBindings>) {
+  const contextActivator = useContext(KanbanDragActivatorContext);
+  const activator: KanbanDragActivator | null = setActivatorNodeRef
+    ? {
+        setActivatorNodeRef,
+        attributes: attributes ?? {
+          role: "button",
+          tabIndex: 0,
+          "aria-disabled": false,
+          "aria-pressed": undefined,
+          "aria-roledescription": "sortable",
+          "aria-describedby": "",
+        },
+        listeners: listenersProp,
+        isDragging: Boolean(isDragging),
+        disabled: false,
+      }
+    : contextActivator;
+  const interactive = Boolean(activator && !activator.disabled);
+  const listeners = interactive ? activator?.listeners : undefined;
+
+  return (
+    <button
+      type="button"
+      ref={interactive ? activator?.setActivatorNodeRef : undefined}
+      className={cn(
+        "inline-flex size-5 shrink-0 items-center justify-center rounded-sm border-0 bg-transparent p-0 text-muted-foreground touch-none select-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:pointer-events-none",
+        !interactive || activator?.isDragging
+          ? "cursor-grabbing"
+          : "cursor-grab active:cursor-grabbing",
+      )}
+      {...(interactive && activator ? activator.attributes : {})}
+      {...(listeners ?? {})}
+      aria-label={label}
+      title="Drag to move"
+      {...(interactive
+        ? {}
+        : { tabIndex: -1, "aria-hidden": true as const })}
+      onPointerDown={(event) => {
+        callDragListener(listeners, "onPointerDown", event);
+        event.stopPropagation();
+      }}
+      onTouchStart={(event) => {
+        callDragListener(listeners, "onTouchStart", event);
+        event.stopPropagation();
+      }}
+      onKeyDown={(event) => {
+        callDragListener(listeners, "onKeyDown", event);
+        event.stopPropagation();
+      }}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      <GripVertical className="size-5" aria-hidden="true" />
+    </button>
   );
 }
 
@@ -132,6 +246,7 @@ function SortableKanbanCard({
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -145,27 +260,38 @@ function SortableKanbanCard({
 
   const card = renderCard ? renderCard(item) : <DefaultKanbanCard item={item} />;
 
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={cn("min-w-0", disabled ? undefined : "touch-none")}
-      {...attributes}
-      {...(disabled ? {} : listeners)}
+  const cardBody = href ? (
+    <Link
+      href={href}
+      className="block text-inherit no-underline"
+      draggable={false}
+      onClick={(e) => {
+        if (isDragging) e.preventDefault();
+      }}
     >
-      {href ? (
-        <Link
-          href={href}
-          className="block text-inherit no-underline"
-          draggable={false}
-          onClick={(e) => {
-            if (isDragging) e.preventDefault();
-          }}
-        >
-          {card}
-        </Link>
+      {card}
+    </Link>
+  ) : (
+    card
+  );
+
+  const handleMode = !disabled;
+  const activator: KanbanDragActivator = {
+    setActivatorNodeRef,
+    attributes,
+    listeners: disabled ? undefined : listeners,
+    isDragging,
+    disabled: Boolean(disabled),
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} className="min-w-0">
+      {handleMode ? (
+        <KanbanDragActivatorContext.Provider value={activator}>
+          {cardBody}
+        </KanbanDragActivatorContext.Provider>
       ) : (
-        card
+        cardBody
       )}
     </div>
   );
@@ -459,6 +585,7 @@ export function CollectionKanbanView({
   }
 
   return (
+    <KanbanHandleModeContext.Provider value={draggable}>
     <div
       className={cn(
         "flex h-full min-h-[320px] flex-col overflow-hidden rounded-md border border-border bg-muted/30 text-foreground",
@@ -505,5 +632,6 @@ export function CollectionKanbanView({
         )}
       </div>
     </div>
+    </KanbanHandleModeContext.Provider>
   );
 }

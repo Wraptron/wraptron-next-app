@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
+  invoiceLockState,
   invoicesApi,
   quotesApi,
   type Invoice,
@@ -63,9 +65,10 @@ function expiryFromQuoteDate(value?: string | null) {
   return date.toISOString().slice(0, 10);
 }
 
-function normalizeInvoiceStatus(status?: string | null): "draft" | "sent" {
+function normalizeInvoiceStatus(status?: string | null): "draft" | "sent" | "void" {
   const value = String(status || "").trim().toLowerCase();
   if (!value || value === "draft") return "draft";
+  if (value === "void") return "void";
   return "sent";
 }
 
@@ -73,6 +76,10 @@ export default function QuotesPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canReadInvoices = can("invoices.read");
+  const canUpdateInvoices = can("invoices.update");
+  const canDeleteInvoices = can("invoices.delete");
   const initialTab =
     searchParams.get("tab") === "invoices" ? "invoices" : "quotes";
   const [tab, setTab] = useState<"quotes" | "invoices">(initialTab);
@@ -107,6 +114,11 @@ export default function QuotesPage() {
   }, []);
 
   const loadInvoices = useCallback(async () => {
+    if (!canReadInvoices) {
+      setInvoices([]);
+      setLoadingInvoices(false);
+      return;
+    }
     setLoadingInvoices(true);
     try {
       const list = await invoicesApi.getAll({ limit: 200 });
@@ -116,7 +128,7 @@ export default function QuotesPage() {
     } finally {
       setLoadingInvoices(false);
     }
-  }, []);
+  }, [canReadInvoices]);
 
   useEffect(() => {
     loadQuotes();
@@ -124,9 +136,12 @@ export default function QuotesPage() {
   }, [loadQuotes, loadInvoices]);
 
   useEffect(() => {
-    const next = searchParams.get("tab") === "invoices" ? "invoices" : "quotes";
+    const next =
+      searchParams.get("tab") === "invoices" && canReadInvoices
+        ? "invoices"
+        : "quotes";
     setTab(next);
-  }, [searchParams]);
+  }, [searchParams, canReadInvoices]);
 
   const onTabChange = (value: string) => {
     const next = value === "invoices" ? "invoices" : "quotes";
@@ -182,7 +197,8 @@ export default function QuotesPage() {
   };
 
   const openInvoicePreview = (invoice: Invoice) => {
-    if (invoice.quote_id) {
+    // The quote screen shows the invoice only once it has been sent.
+    if (invoice.quote_id && normalizeInvoiceStatus(invoice.status) === "sent") {
       router.push(`/sales/quotes/${invoice.quote_id}/preview`);
       return;
     }
@@ -232,7 +248,9 @@ export default function QuotesPage() {
           <Tabs value={tab} onValueChange={onTabChange}>
             <TabsList className="mb-4">
               <TabsTrigger value="quotes">Quotes</TabsTrigger>
-              <TabsTrigger value="invoices">Invoices</TabsTrigger>
+              {canReadInvoices && (
+                <TabsTrigger value="invoices">Invoices</TabsTrigger>
+              )}
             </TabsList>
 
             <TabsContent value="quotes" className="mt-0">
@@ -423,6 +441,8 @@ export default function QuotesPage() {
                     <TableBody>
                       {invoices.map((row) => {
                         const status = normalizeInvoiceStatus(row.status);
+                        const lockState = invoiceLockState(row);
+                        const editable = lockState === "draft" || lockState === "zoho";
                         return (
                           <TableRow key={row.id} className="hover:bg-muted/30">
                             <TableCell className="font-medium tracking-tight">
@@ -439,13 +459,20 @@ export default function QuotesPage() {
                                 className={cn(
                                   status === "sent"
                                     ? "border-blue-200 bg-blue-50 text-blue-800"
-                                    : "border-border bg-muted text-muted-foreground",
+                                    : status === "void"
+                                      ? "border-red-200 bg-red-50 text-red-700"
+                                      : "border-border bg-muted text-muted-foreground",
                                 )}
                               >
-                                {status === "sent" ? "Sent" : "Draft"}
+                                {status === "sent" ? "Sent" : status === "void" ? "Void" : "Draft"}
                               </Badge>
                             </TableCell>
-                            <TableCell className="text-right font-medium tabular-nums">
+                            <TableCell
+                              className={cn(
+                                "text-right font-medium tabular-nums",
+                                status === "void" && "text-muted-foreground line-through",
+                              )}
+                            >
                               {money(Number(row.total || 0))}
                             </TableCell>
                             <TableCell>
@@ -459,40 +486,46 @@ export default function QuotesPage() {
                                 >
                                   <Eye className="h-4 w-4" />
                                 </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() =>
-                                    router.push(`/invoices/${row.id}/edit`)
-                                  }
-                                  aria-label="Edit invoice"
-                                  title="Edit invoice"
-                                >
-                                  <Pencil className="h-4 w-4" />
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={sendingInvoiceId === row.id}
-                                  onClick={() => onSendInvoice(row)}
-                                  aria-label="Send invoice email"
-                                  title="Send invoice email"
-                                >
-                                  <Mail className="h-4 w-4 text-blue-600" />
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="text-red-600 hover:text-red-700"
-                                  onClick={() => {
-                                    setSelectedInvoice(row);
-                                    setDeleteInvoiceOpen(true);
-                                  }}
-                                  aria-label="Delete invoice"
-                                  title="Delete invoice"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
+                                {canUpdateInvoices && editable && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() =>
+                                      router.push(`/invoices/${row.id}/edit`)
+                                    }
+                                    aria-label="Edit invoice"
+                                    title="Edit invoice"
+                                  >
+                                    <Pencil className="h-4 w-4" />
+                                  </Button>
+                                )}
+                                {canUpdateInvoices && lockState !== "void" && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={sendingInvoiceId === row.id}
+                                    onClick={() => onSendInvoice(row)}
+                                    aria-label="Send invoice email"
+                                    title="Send invoice email"
+                                  >
+                                    <Mail className="h-4 w-4 text-blue-600" />
+                                  </Button>
+                                )}
+                                {canDeleteInvoices && editable && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="text-red-600 hover:text-red-700"
+                                    onClick={() => {
+                                      setSelectedInvoice(row);
+                                      setDeleteInvoiceOpen(true);
+                                    }}
+                                    aria-label="Delete invoice"
+                                    title="Delete invoice"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </Button>
+                                )}
                               </div>
                             </TableCell>
                           </TableRow>

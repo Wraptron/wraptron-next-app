@@ -12,6 +12,7 @@ import {
 } from "@/components/collection-view";
 import {
   CollectionKanbanView,
+  KanbanDragHandle,
   type CollectionKanbanColumn,
 } from "@/components/collection-kanban-view";
 import {
@@ -22,6 +23,7 @@ import {
 import { CollectionFilterControls } from "@/components/collection-filters";
 import { useCollectionPageFilters } from "@/components/collection-page-filters";
 import { useCollectionPaginatedData } from "@/hooks/use-collection-paginated-data";
+import { mutateResource } from "@/lib/swr";
 import { getCollectionFilterDefinitions } from "@/lib/collection-filter-definitions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -498,7 +500,7 @@ export default function ContactsPage() {
     contactsApi.getAll,
     collectionFilters.apiParamsKey,
     collectionFilters.apiParams,
-    { pageSize: CONTACTS_PAGE_SIZE },
+    { pageSize: CONTACTS_PAGE_SIZE, resource: "/api/contacts" },
   );
   const [viewMode, setViewMode] = useCollectionViewMode(
     "contacts_view_mode",
@@ -564,6 +566,7 @@ export default function ContactsPage() {
       );
       setDeleteDialogOpen(false);
       setContactToDelete(null);
+      void mutateResource("/api/contacts");
       fetchContacts();
     } catch (error) {
       console.error("Error deleting contact:", error);
@@ -582,6 +585,7 @@ export default function ContactsPage() {
       setContacts((prev) => prev.filter((c) => !deletedSet.has(c.id)));
       setSelectedContactIds([]);
       setBulkDeleteDialogOpen(false);
+      void mutateResource("/api/contacts");
       fetchContacts();
     } catch (error) {
       console.error("Error deleting selected contacts:", error);
@@ -625,6 +629,7 @@ export default function ContactsPage() {
 
       try {
         await contactsApi.update(id, { status: toColumnId });
+        void mutateResource("/api/contacts");
       } catch (err) {
         setContacts((prev) =>
           prev.map((c) => (c.id === id ? { ...c, status: previousStatus } : c)),
@@ -643,15 +648,18 @@ export default function ContactsPage() {
       const company = contactCompanyLine(contact);
       const phone = contact.phone?.trim() || contact.mobile?.trim();
       return (
-        <Card className="min-w-0 cursor-grab gap-0 overflow-hidden border border-border bg-card py-0 shadow-none active:cursor-grabbing">
+        <Card className="min-w-0 cursor-pointer gap-0 overflow-hidden border border-border bg-card py-0 shadow-none">
           <CardContent className="min-w-0 p-3">
             <div className="mb-2 flex min-w-0 items-start justify-between gap-2">
-              <h4
-                className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold"
-                title={name}
-              >
-                {name}
-              </h4>
+              <div className="flex min-w-0 flex-1 items-start gap-1">
+                <KanbanDragHandle label="Drag contact" />
+                <h4
+                  className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold"
+                  title={name}
+                >
+                  {name}
+                </h4>
+              </div>
               <div
                 className="flex shrink-0 gap-1"
                 onClick={(e) => e.stopPropagation()}

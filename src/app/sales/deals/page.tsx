@@ -17,6 +17,7 @@ import {
 } from "@/components/collection-view";
 import {
   CollectionKanbanView,
+  KanbanDragHandle,
   type CollectionKanbanColumn,
 } from "@/components/collection-kanban-view";
 import {
@@ -27,6 +28,7 @@ import {
 import { CollectionFilterControls } from "@/components/collection-filters";
 import { useCollectionPageFilters } from "@/components/collection-page-filters";
 import { useCollectionData } from "@/hooks/use-collection-data";
+import { mutateResource } from "@/lib/swr";
 import {
   getCollectionFilterDefinitions,
   withFilterOptions,
@@ -349,12 +351,14 @@ const DealKanbanCard = ({
 
   return (
     <Card
-      className="min-w-0 cursor-grab gap-0 overflow-hidden border border-border bg-card py-0 shadow-none active:cursor-grabbing"
+      className="min-w-0 cursor-pointer gap-0 overflow-hidden border border-border bg-card py-0 shadow-none"
       onClick={onCardClick}
     >
       <CardContent className="min-w-0 p-3">
         <div className="mb-2 flex min-w-0 items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 items-start gap-1">
+            <KanbanDragHandle label="Drag deal" />
+            <div className="min-w-0 flex-1">
             <h4 className="line-clamp-2 break-words text-sm font-semibold" title={title}>
               {title}
             </h4>
@@ -366,6 +370,7 @@ const DealKanbanCard = ({
                 Customer: {customerLabel}
               </p>
             )}
+            </div>
           </div>
           <div className="ml-1 flex shrink-0 gap-1">
             {onEdit && (
@@ -532,6 +537,7 @@ export default function DealsPage() {
     setItems: setDeals,
   } = useCollectionData(dealsApi.getAll, apiParamsKey, apiParams, {
     limit: 2000,
+    resource: "/api/deals",
   });
 
   const toggleDealSelection = (dealId: number) => {
@@ -549,6 +555,7 @@ export default function DealsPage() {
       setDeals((prev) => prev.filter((d) => !selectedDeals.includes(d.id)));
       setSelectedDeals([]);
       setBulkDeleteOpen(false);
+      void mutateResource("/api/deals");
     } catch (err) {
       console.error("Failed to delete deals:", err);
       fetchDeals();
@@ -647,6 +654,7 @@ export default function DealsPage() {
       const updated = await dealsApi.update(Number(deal.id), {
         stage: newStage,
       });
+      void mutateResource("/api/deals");
       setDeals((prev) =>
         prev.map((d) => (d.id === deal.id ? { ...d, ...updated } : d)),
       );
@@ -751,6 +759,7 @@ export default function DealsPage() {
       setDeals(deals.filter((d) => d.id !== dealToDelete.id));
       setDeleteDialogOpen(false);
       setDealToDelete(null);
+      void mutateResource("/api/deals");
     } catch (error) {
       console.error("Error deleting deal:", error);
       alert("Failed to delete deal. Please try again.");

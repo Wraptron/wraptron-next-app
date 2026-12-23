@@ -5,6 +5,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { companiesApi, type Company } from "@/lib/api";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import {
   CollectionView,
   type CollectionColumn,
@@ -62,8 +63,8 @@ function companyToCollectionItem(company: Company): CollectionItem {
 
 function buildCompanyTableColumns(
   companies: Company[],
-  onEdit: (company: Company) => void,
-  onDelete: (company: Company) => void,
+  onEdit?: (company: Company) => void,
+  onDelete?: (company: Company) => void,
 ): CollectionColumn[] {
   const byId = new Map(companies.map((c) => [c.company_id, c]));
 
@@ -88,8 +89,16 @@ function buildCompanyTableColumns(
     {
       id: "contact_name",
       header: "Contact Name",
-      sortValue: (item) => byId.get(Number(item.id))?.name ?? "",
-      cell: (item) => byId.get(Number(item.id))?.name || "—",
+      sortValue: (item) => {
+        const c = byId.get(Number(item.id));
+        if (!c?.name || c.name === c.company_name) return "";
+        return c.name;
+      },
+      cell: (item) => {
+        const c = byId.get(Number(item.id));
+        if (!c?.name || c.name === c.company_name) return "—";
+        return c.name;
+      },
     },
     {
       id: "email",
@@ -135,12 +144,16 @@ function buildCompanyTableColumns(
         if (!c) return null;
         return (
           <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
-            <Button variant="ghost" size="sm" onClick={() => onEdit(c)}>
-              <Edit className="h-4 w-4" />
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => onDelete(c)}>
-              <Trash2 className="h-4 w-4 text-destructive" />
-            </Button>
+            {onEdit && (
+              <Button variant="ghost" size="sm" onClick={() => onEdit(c)}>
+                <Edit className="h-4 w-4" />
+              </Button>
+            )}
+            {onDelete && (
+              <Button variant="ghost" size="sm" onClick={() => onDelete(c)}>
+                <Trash2 className="h-4 w-4 text-destructive" />
+              </Button>
+            )}
           </div>
         );
       },
@@ -156,8 +169,8 @@ const CompanyCard = ({
 }: {
   company: Company;
   onClick: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) => (
   <Card
     className="cursor-pointer transition-shadow hover:shadow-md"
@@ -174,26 +187,30 @@ const CompanyCard = ({
           )}
         </div>
         <div className="flex gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEdit();
-            }}
-          >
-            <Edit className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete();
-            }}
-          >
-            <Trash2 className="h-4 w-4 text-destructive" />
-          </Button>
+          {onEdit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit();
+              }}
+            >
+              <Edit className="h-4 w-4" />
+            </Button>
+          )}
+          {onDelete && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete();
+              }}
+            >
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          )}
         </div>
       </div>
     </CardHeader>
@@ -232,6 +249,10 @@ export default function CompaniesPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
+  const can = usePermission();
+  const canCreate = can("sales.create");
+  const canUpdate = can("sales.update");
+  const canDelete = can("sales.delete");
   const [viewMode, setViewMode] = useCollectionViewMode(
     "companies_view_mode",
     "list",
@@ -266,7 +287,7 @@ export default function CompaniesPage() {
 
   useEffect(() => {
     const editId = searchParams.get("edit");
-    if (!editId) return;
+    if (!editId || !canUpdate) return;
     const id = parseInt(editId, 10);
     if (isNaN(id)) return;
     companiesApi
@@ -277,7 +298,7 @@ export default function CompaniesPage() {
         router.replace("/sales/companies", { scroll: false });
       })
       .catch(() => {});
-  }, [searchParams, router]);
+  }, [searchParams, router, canUpdate]);
 
   const handleCreate = () => {
     setEditingCompany(undefined);
@@ -326,8 +347,13 @@ export default function CompaniesPage() {
   );
 
   const companyTableColumns = useMemo(
-    () => buildCompanyTableColumns(companies, handleEdit, handleDelete),
-    [companies],
+    () =>
+      buildCompanyTableColumns(
+        companies,
+        canUpdate ? handleEdit : undefined,
+        canDelete ? handleDelete : undefined,
+      ),
+    [companies, canUpdate, canDelete],
   );
 
   const handleCompanyKanbanMove = async (
@@ -390,7 +416,7 @@ export default function CompaniesPage() {
             const count = columnItems.length;
             return `${count} compan${count !== 1 ? "ies" : "y"}`;
           }}
-          onItemMove={handleCompanyKanbanMove}
+          onItemMove={canUpdate ? handleCompanyKanbanMove : undefined}
           getRowHref={(item) => `/sales/companies/${item.id}`}
           emptyMessage="No companies found."
           loadingMessage="Loading companies…"
@@ -405,8 +431,8 @@ export default function CompaniesPage() {
             key={company.company_id}
             company={company}
             onClick={() => router.push(`/sales/companies/${company.company_id}`)}
-            onEdit={() => handleEdit(company)}
-            onDelete={() => handleDelete(company)}
+            onEdit={canUpdate ? () => handleEdit(company) : undefined}
+            onDelete={canDelete ? () => handleDelete(company) : undefined}
           />
         ))}
       </div>
@@ -431,10 +457,14 @@ export default function CompaniesPage() {
         <CollectionPageToolbar
           viewMode={viewMode}
           onViewModeChange={setViewMode}
-          newAction={{
-            label: "New Company",
-            onClick: handleCreate,
-          }}
+          newAction={
+            canCreate
+              ? {
+                  label: "New Company",
+                  onClick: handleCreate,
+                }
+              : undefined
+          }
         >
           <Button
             onClick={fetchCompanies}
@@ -490,10 +520,12 @@ export default function CompaniesPage() {
           <p className="mt-2 text-muted-foreground">
             Create your first company to get started.
           </p>
-          <Button variant="default" className="mt-6" onClick={handleCreate}>
-            <Plus className="mr-2 size-4" />
-            Create Company
-          </Button>
+          {canCreate && (
+            <Button variant="default" className="mt-6" onClick={handleCreate}>
+              <Plus className="mr-2 size-4" />
+              Create Company
+            </Button>
+          )}
         </div>
       )}
 
@@ -504,7 +536,7 @@ export default function CompaniesPage() {
         renderCompanies("card")}
 
       <Dialog open={formDialogOpen} onOpenChange={setFormDialogOpen}>
-        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
               {editingCompany ? "Edit Company" : "New Company"}
