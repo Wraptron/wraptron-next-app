@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import {
   adminApi,
+  ApiError,
   organizationsApi,
   type AdminUser,
   type CreateAdminUserInput,
@@ -282,7 +283,18 @@ export function SettingsUserManagement() {
     if (!confirm("Are you sure you want to deactivate this user?")) return;
     try {
       setError(null);
-      await adminApi.deleteUser(userId);
+      try {
+        await adminApi.deleteUser(userId);
+      } catch (err) {
+        const code = err instanceof ApiError
+          ? (err.data as { code?: string } | undefined)?.code
+          : undefined;
+        if (code !== "user_owns_integrations") throw err;
+        if (!confirm(`${(err as ApiError).message}\n\nDeactivate this user anyway?`)) {
+          return;
+        }
+        await adminApi.deleteUser(userId, { confirm: true });
+      }
       fetchUsers();
     } catch (err: any) {
       setError(err?.message || "Failed to delete user");

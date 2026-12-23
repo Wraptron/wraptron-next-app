@@ -1891,7 +1891,8 @@ export type LeaveType =
 export interface LeaveRequest {
   id: number;
   organization_id: number;
-  user_id: number;
+  /** Applicant; null once that user has been deleted. */
+  user_id: number | null;
   employee_id: number | null;
   employee_name: string;
   employee_email: string | null;
@@ -1963,7 +1964,8 @@ export type AttendanceStatus = "logged_in" | "logged_out";
 
 export interface AttendanceSession {
   id: number;
-  user_id: number;
+  /** Null once the user has been deleted. */
+  user_id: number | null;
   employee_id: number | null;
   date: string;
   check_in_at: string;
@@ -3478,7 +3480,8 @@ export interface InvoiceEvent {
 
 export interface Invoice {
   id: number;
-  user_id: number;
+  /** Creator; null once that user has been deleted. */
+  user_id: number | null;
   invoice_number: string;
   customer_name: string;
   customer_address: string;
@@ -3972,7 +3975,8 @@ export interface BillItem {
 
 export interface Bill {
   id: number;
-  user_id: number;
+  /** Creator; null once that user has been deleted. */
+  user_id: number | null;
   bill_number: string;
   vendor_name: string;
   vendor_address: string;
@@ -4809,9 +4813,14 @@ export const adminApi = {
     });
   },
 
-  // Delete user
-  deleteUser: async (id: number): Promise<void> => {
-    return fetchApi<void>(`/api/admin/users/${id}`, {
+  // Deactivate user. Fails with 409 (code "user_owns_integrations") when the
+  // user owns active Zoho/GitHub connections, unless confirm is true.
+  deleteUser: async (
+    id: number,
+    options?: { confirm?: boolean },
+  ): Promise<void> => {
+    const query = options?.confirm ? "?confirm=true" : "";
+    return fetchApi<void>(`/api/admin/users/${id}${query}`, {
       method: "DELETE",
     });
   },
