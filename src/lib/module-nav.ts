@@ -24,6 +24,7 @@ import {
   Store,
   TrendingUp,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -114,7 +115,7 @@ export const MAIN_MENU_ITEMS: MenuItem[] = [
     id: "invoices",
     label: "Invoices",
     icon: Receipt,
-    href: "/invoices",
+    href: "/accounts/invoices",
   },
   {
     id: "workspace",
@@ -493,6 +494,12 @@ export const ACCOUNTS_MENU_ITEMS: MenuItem[] = [
     mobilePriority: 2,
   },
   {
+    id: "payments-received",
+    label: "Payments Received",
+    icon: Wallet,
+    href: "/accounts/payments",
+  },
+  {
     id: "expense-bills",
     label: "Expense Bills",
     icon: Receipt,
@@ -577,7 +584,9 @@ export function detectModuleContext(
     pathname?.startsWith("/sales") ||
       pathname?.startsWith("/customer-onboarding"),
   );
-  const isAccountsPage = Boolean(pathname?.startsWith("/accounts"));
+  const isAccountsPage = Boolean(
+    pathname?.startsWith("/accounts") || pathname?.startsWith("/invoices"),
+  );
   const isEmployeeManagementSection = Boolean(
     pathname?.startsWith("/hr") || pathname?.startsWith("/workspace/employees"),
   );
@@ -808,6 +817,9 @@ export function resolveActiveNavItem(
   }
 
   if (context.isAccountsPage) {
+    if (pathname.startsWith("/invoices")) {
+      return { activeItemId: "sales-invoices", expandedParentId: null };
+    }
     for (const parentItem of menuItems) {
       if (parentItem.children?.length) {
         const childItem = matchByLongestHref(pathname, parentItem.children);

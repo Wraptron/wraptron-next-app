@@ -281,7 +281,11 @@ function SummaryStrip({
           loading={loading}
           className="sm:border-l sm:border-border/60"
         >
-          <span>Paid so far on invoices raised {periodLabel.toLowerCase()}</span>
+          <span>
+            {dashboard?.tds_deducted
+              ? `Customer payments received; TDS ${money.full(dashboard.tds_deducted)} not included`
+              : `Paid so far on invoices raised ${periodLabel.toLowerCase()}`}
+          </span>
         </SummaryItem>
       </div>
     </Card>

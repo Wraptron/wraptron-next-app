@@ -11,6 +11,7 @@ import {
   type InvoiceSettings,
   type Quote,
 } from "@/lib/api";
+import { mutateResource } from "@/lib/swr";
 import { QuotePreview } from "@/components/quote-preview";
 import { InvoicePreview } from "@/components/invoice-preview";
 import { PageShell } from "@/components/page-shell";
@@ -39,6 +40,7 @@ export default function QuotePreviewPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
   const can = usePermission();
+  const canReadInvoices = can("invoices.read");
   const canConvert =
     can("invoices.create") && (can("sales.create") || can("sales.update"));
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -133,10 +135,11 @@ export default function QuotePreviewPage() {
       const result = await quotesApi.convertToInvoice(quote.id, convertKey.current);
       convertKey.current = null;
       setQuote(result.quote);
+      void mutateResource("/api/invoices");
       router.replace(
         result.invoice.tax_pending
           ? `/invoices/${result.invoice.id}/edit`
-          : "/sales/quotes?tab=invoices",
+          : `/accounts/invoices/${result.invoice.id}`,
       );
     } catch (err) {
       setError(
@@ -208,11 +211,15 @@ export default function QuotePreviewPage() {
           <Button variant="outline" asChild>
             <Link
               href={
-                isInvoice ? "/sales/quotes?tab=invoices" : "/sales/quotes"
+                isInvoice && canReadInvoices
+                  ? "/accounts/invoices"
+                  : "/sales/quotes"
               }
             >
               <ArrowLeft className="h-4 w-4" />
-              {isInvoice ? "Back to invoices" : "Back to quotes"}
+              {isInvoice && canReadInvoices
+                ? "Back to invoices"
+                : "Back to quotes"}
             </Link>
           </Button>
           {!Number.isNaN(id) && !isLinked && (
