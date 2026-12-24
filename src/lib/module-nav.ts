@@ -24,6 +24,7 @@ import {
   Store,
   TrendingUp,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -491,6 +492,12 @@ export const ACCOUNTS_MENU_ITEMS: MenuItem[] = [
     icon: FileText,
     href: "/accounts/invoices",
     mobilePriority: 2,
+  },
+  {
+    id: "payments-received",
+    label: "Payments Received",
+    icon: Wallet,
+    href: "/accounts/payments",
   },
   {
     id: "expense-bills",

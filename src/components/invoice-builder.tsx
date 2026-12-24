@@ -336,6 +336,8 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   const canSend = canSave && can("invoices.update");
   /** Reused while the payload is unchanged, so a retried create cannot duplicate. */
   const createAttempt = useRef<{ payload: string; key: string } | null>(null);
+  /** Picker value when the invoice loaded; an edit sends company_id only once it changes. */
+  const initialCompanyId = useRef("");
 
   useEffect(() => {
     setTitle(isEdit ? "Edit Invoice" : "New Invoice");
@@ -382,12 +384,15 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
           if (cancelled) return;
           setLoadedInvoice(invoice);
           const next = invoiceToDraft(invoice);
-          const matched = companyRes.data.find(
-            (company) =>
-              companyLabel(company).trim().toLowerCase() ===
-              next.customer_name.trim().toLowerCase(),
-          );
+          const matched = invoice.company_id != null
+            ? companyRes.data.find((company) => company.company_id === Number(invoice.company_id))
+            : companyRes.data.find(
+              (company) =>
+                companyLabel(company).trim().toLowerCase() ===
+                next.customer_name.trim().toLowerCase(),
+            );
           if (matched) next.company_id = String(matched.company_id);
+          initialCompanyId.current = next.company_id;
           setDraft(next);
         } else {
           const next = blankDraft();
@@ -665,6 +670,9 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       invoice_date: draft.invoice_date || undefined,
       due_date: draft.due_date || undefined,
       project_id: draft.project_id ? Number(draft.project_id) : null,
+      ...(lockState === "zoho" || (isEdit && draft.company_id === initialCompanyId.current)
+        ? {}
+        : { company_id: company ? company.company_id : null }),
       terms_and_conditions: draft.terms_and_conditions.trim(),
       authorized_signature: "",
       ...(legacyMode ? {} : { round_off: draft.round_off.trim() || null }),

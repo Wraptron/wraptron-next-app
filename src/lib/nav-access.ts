@@ -22,6 +22,7 @@ export const MENU_PERMISSION: Record<string, string | null> = {
   hiring: "hr.read",
   accounts: "accounts.read",
   invoices: "invoices.read",
+  "payments-received": "payments.read",
   "expense-bills": "bills.read",
   vendors: "bills.read",
   workspace: "hr.read",
@@ -36,6 +37,7 @@ export const MENU_PERMISSION: Record<string, string | null> = {
 // First matching prefix wins, so more specific prefixes come first.
 const PATH_PERMISSION_RULES: ReadonlyArray<readonly [string, string]> = [
   ["/accounts/invoices", "invoices.read"],
+  ["/accounts/payments", "payments.read"],
   ["/accounts/bills", "bills.read"],
   ["/accounts/vendors", "bills.read"],
   ["/sales", "sales.read"],

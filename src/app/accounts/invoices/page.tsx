@@ -133,10 +133,17 @@ function dueBadge(invoice: Invoice) {
     return <Badge variant="outline">Draft</Badge>;
   }
   if (status === "partially_paid") {
-    return (
+    const partial = (
       <Badge className="bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200">
         Partially paid
       </Badge>
+    );
+    if (invoiceDueBucket(invoice) !== "overdue") return partial;
+    return (
+      <span className="inline-flex gap-1">
+        {partial}
+        <Badge variant="destructive">Overdue</Badge>
+      </span>
     );
   }
   if (status === "overdue") {

@@ -63,6 +63,7 @@ const MODULE_MATRIX: ReadonlyArray<{
   { key: "products", label: "Products", actions: ["read", "create", "update", "delete"] },
   { key: "accounts", label: "Accounts", actions: ["read", "create", "update", "delete"] },
   { key: "invoices", label: "Invoices", actions: ["read", "create", "update", "delete"] },
+  { key: "payments", label: "Payments received", actions: ["read", "create"] },
   { key: "bills", label: "Expense bills / Vendors", actions: ["read", "create", "update", "delete"] },
   { key: "hr", label: "HR / Workspace", actions: ["read", "create", "update", "delete"] },
   { key: "customers", label: "Customers / CRM", actions: ["read", "create", "update", "delete"] },

@@ -285,7 +285,11 @@ export function AccountsDashboard() {
         <MetricCard
           title="Cash collected"
           value={formatMoney(dashboard?.cash_collected ?? 0)}
-          description="Customer payments received"
+          description={
+            dashboard?.tds_deducted
+              ? `Customer payments received; TDS ${formatMoney(dashboard.tds_deducted)} not included`
+              : "Customer payments received"
+          }
           icon={Banknote}
           loading={loading}
         />

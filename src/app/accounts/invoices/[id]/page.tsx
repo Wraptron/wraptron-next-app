@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { InvoicePreview } from "@/components/invoice-preview";
 import { InvoiceHistory } from "@/components/invoice-history";
+import { InvoicePayments } from "@/components/invoice-payments";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -61,6 +62,7 @@ export default function InvoiceDetailPage() {
   const [voidReason, setVoidReason] = useState("");
   const [voidError, setVoidError] = useState<string | null>(null);
   const [voiding, setVoiding] = useState(false);
+  const [hasLivePayments, setHasLivePayments] = useState(false);
 
   const id = typeof params.id === "string" ? parseInt(params.id, 10) : NaN;
 
@@ -153,6 +155,7 @@ export default function InvoiceDetailPage() {
   const lockState = invoiceLockState(invoice);
   const canDelete = can("invoices.delete") && (lockState === "draft" || lockState === "zoho");
   const canVoid = can("invoices.void") && lockState === "sent";
+  const showPayments = can("payments.read") && (lockState === "sent" || lockState === "void");
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -182,6 +185,8 @@ export default function InvoiceDetailPage() {
                   variant="outline"
                   size="sm"
                   className="text-destructive hover:text-destructive"
+                  disabled={hasLivePayments}
+                  title={hasLivePayments ? "Void the payments on this invoice first" : undefined}
                   onClick={() => {
                     setVoidError(null);
                     setVoidOpen(true);
@@ -228,7 +233,9 @@ export default function InvoiceDetailPage() {
         {lockState === "sent" && (
           <p className="mb-4 text-sm text-muted-foreground">
             This invoice has been sent and can no longer be edited or deleted.
-            {can("invoices.void") ? " Void it to cancel it." : " An owner can void it."}
+            {hasLivePayments
+              ? " It has recorded payments; void those payments before voiding the invoice."
+              : can("invoices.void") ? " Void it to cancel it." : " An owner can void it."}
           </p>
         )}
 
@@ -237,6 +244,17 @@ export default function InvoiceDetailPage() {
             <InvoicePreview invoice={invoice} settings={settings} />
           </CardContent>
         </Card>
+
+        {showPayments && (
+          <div className="mt-6">
+            <InvoicePayments
+              invoiceId={invoice.id}
+              refreshKey={invoice.status}
+              canRecord={can("payments.create") && lockState === "sent"}
+              onLoaded={(summary) => setHasLivePayments(summary.has_live_payments)}
+            />
+          </div>
+        )}
 
         <div className="mt-6">
           <InvoiceHistory invoiceId={invoice.id} refreshKey={invoice.status} />
