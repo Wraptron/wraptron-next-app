@@ -42,6 +42,7 @@ import {
   type Project,
 } from "@/lib/api";
 import { PageShell } from "@/components/page-shell";
+import { mutateResource } from "@/lib/swr";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -328,7 +329,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   );
 
   const isEdit = typeof invoiceId === "number" && !Number.isNaN(invoiceId);
-  const listHref = "/sales/quotes?tab=invoices";
+  const listHref = "/accounts/invoices";
   const can = usePermission();
   const lockState = loadedInvoice ? invoiceLockState(loadedInvoice) : "draft";
   const readOnly = isEdit && (lockState === "sent" || lockState === "void");
@@ -704,6 +705,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
         try {
           await invoicesApi.send(saved.id);
         } catch (sendError) {
+          void mutateResource("/api/invoices");
           setError(
             sendError instanceof Error
               ? sendError.message
@@ -716,6 +718,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
         await invoicesApi.updateStatus(saved.id, "draft").catch(() => null);
       }
 
+      void mutateResource("/api/invoices");
       router.push(listHref);
     } catch (e) {
       const serverFieldErrors = getApiFieldErrors(e);

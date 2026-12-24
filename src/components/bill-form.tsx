@@ -5,9 +5,12 @@ import Link from "next/link";
 import {
   ApiError,
   billsApi,
+  EXPENSE_ACCOUNT_OPTIONS,
   invoiceSettingsApi,
+  PAID_THROUGH_OPTIONS,
   vendorsApi,
   type Bill,
+  type BillExpenseType,
   type CreateBillInput,
   type Vendor,
 } from "@/lib/api";
@@ -18,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
@@ -51,6 +55,9 @@ type Draft = {
   due_date: string;
   place_of_supply_code: string;
   reverse_charge: boolean;
+  expense_type: BillExpenseType;
+  paid_through: string;
+  expense_account: string;
   round_off: string;
   items: LineDraft[];
 };
@@ -60,8 +67,8 @@ const emptyLine: LineDraft = {
   hsn: "",
   quantity: "1",
   rate: "",
-  gst_rate: "18",
-  itc_eligible: true,
+  gst_rate: "0",
+  itc_eligible: false,
 };
 
 const cellInputClass = "h-9 rounded-none border-0 px-2 shadow-none focus-visible:ring-0";
@@ -77,6 +84,9 @@ function draftFromBill(bill: Bill): Draft {
     due_date: bill.due_date?.slice(0, 10) ?? "",
     place_of_supply_code: bill.place_of_supply_code ?? "",
     reverse_charge: Boolean(bill.reverse_charge),
+    expense_type: bill.expense_type === "goods" ? "goods" : "services",
+    paid_through: bill.paid_through ?? "",
+    expense_account: bill.expense_account ?? "",
     round_off: bill.round_off ? String(bill.round_off) : "",
     items: (bill.items ?? []).map((item) => ({
       item_description: item.item_description,
@@ -97,6 +107,9 @@ function newDraft(): Draft {
     due_date: "",
     place_of_supply_code: "",
     reverse_charge: false,
+    expense_type: "services",
+    paid_through: "",
+    expense_account: "",
     round_off: "",
     items: [{ ...emptyLine }],
   };
@@ -128,8 +141,17 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
     // Needs invoices.read or sales.read; without it the preview waits for an explicit place of supply.
     invoiceSettingsApi
       .get()
-      .then((settings) => setOurStateCode(settings?.seller_state_code ?? null))
+      .then((settings) => {
+        const code = settings?.seller_state_code ?? null;
+        setOurStateCode(code);
+        if (!bill && code) {
+          setDraft((prev) =>
+            prev.place_of_supply_code ? prev : { ...prev, place_of_supply_code: code },
+          );
+        }
+      })
       .catch(() => setOurStateCode(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const vendor = useMemo(
@@ -159,10 +181,6 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
   const vendorBlocked = vendor?.gst_treatment === "sez" || vendor?.gst_treatment === "export";
 
   const onSave = async () => {
-    if (!draft.vendor_id) {
-      setFieldErrors({ vendor_id: "Choose a vendor" });
-      return;
-    }
     if (!draft.items.some((item) => item.item_description.trim())) {
       setError("Add at least one line with a description.");
       return;
@@ -171,12 +189,15 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
     setError(null);
     setFieldErrors({});
     const payload: CreateBillInput = {
-      vendor_id: Number(draft.vendor_id),
+      vendor_id: draft.vendor_id ? Number(draft.vendor_id) : null,
       vendor_bill_number: draft.vendor_bill_number.trim() || null,
       bill_date: draft.bill_date || undefined,
       due_date: draft.due_date || null,
       place_of_supply_code: draft.place_of_supply_code || null,
       reverse_charge: draft.reverse_charge,
+      expense_type: draft.expense_type,
+      paid_through: draft.paid_through || null,
+      expense_account: draft.expense_account || null,
       round_off: draft.round_off.trim() || null,
       items: draft.items
         .filter((item) => item.item_description.trim())
@@ -229,13 +250,14 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
         <CardContent className="space-y-6">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-2 md:col-span-2">
-              <Label>Vendor *</Label>
+              <Label>Vendor (optional)</Label>
               <Select
-                value={draft.vendor_id}
+                value={draft.vendor_id || "none"}
                 onValueChange={(value) => {
-                  const next = vendors?.find((v) => String(v.id) === value);
+                  const nextId = value === "none" ? "" : value;
+                  const next = vendors?.find((v) => String(v.id) === nextId);
                   update({
-                    vendor_id: value,
+                    vendor_id: nextId,
                     items: next?.gst_treatment === "unregistered"
                       ? draft.items.map((i) => ({ ...i, gst_rate: "0" }))
                       : draft.items,
@@ -246,12 +268,11 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
                   <SelectValue
                     placeholder={vendors === null
                       ? "Loading vendors…"
-                      : vendors.length > 0
-                      ? "Choose a vendor"
-                      : "No vendors yet"}
+                      : "No vendor"}
                   />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="none">No vendor</SelectItem>
                   {vendors?.map((v) => (
                     <SelectItem key={v.id} value={String(v.id)}>
                       {v.name}
@@ -279,6 +300,80 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
             </div>
 
             <div className="space-y-2">
+              <Label>Expense account</Label>
+              <Select
+                value={draft.expense_account || "none"}
+                onValueChange={(value) =>
+                  update({ expense_account: value === "none" ? "" : value })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Choose a category" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Not specified</SelectItem>
+                  {EXPENSE_ACCOUNT_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {fieldErrors.expense_account && (
+                <p className="text-sm text-destructive">{fieldErrors.expense_account}</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label>Paid through</Label>
+              <Select
+                value={draft.paid_through || "none"}
+                onValueChange={(value) =>
+                  update({ paid_through: value === "none" ? "" : value })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Select payment source" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Not specified</SelectItem>
+                  {PAID_THROUGH_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {fieldErrors.paid_through && (
+                <p className="text-sm text-destructive">{fieldErrors.paid_through}</p>
+              )}
+            </div>
+
+            <div className="space-y-2 md:col-span-2">
+              <Label>Expense type</Label>
+              <RadioGroup
+                className="flex gap-6 pt-1"
+                value={draft.expense_type}
+                onValueChange={(value) =>
+                  update({ expense_type: value as BillExpenseType })}
+              >
+                <div className="flex items-center gap-2">
+                  <RadioGroupItem id="bill-expense-services" value="services" />
+                  <Label htmlFor="bill-expense-services" className="font-normal">
+                    Services
+                  </Label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <RadioGroupItem id="bill-expense-goods" value="goods" />
+                  <Label htmlFor="bill-expense-goods" className="font-normal">
+                    Goods
+                  </Label>
+                </div>
+              </RadioGroup>
+              {fieldErrors.expense_type && (
+                <p className="text-sm text-destructive">{fieldErrors.expense_type}</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
               <Label>Vendor bill number</Label>
               <Input
                 value={draft.vendor_bill_number}
@@ -296,10 +391,10 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
                 onValueChange={(value) => update({ place_of_supply_code: value === "__default__" ? "" : value })}
               >
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue placeholder="Select place of supply" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__default__">Our state (from invoice settings)</SelectItem>
+                  <SelectItem value="__default__">Select place of supply</SelectItem>
                   {GST_STATES.map((s) => (
                     <SelectItem key={s.code} value={s.code}>
                       {s.name} ({s.code})
@@ -343,10 +438,7 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
                 size="sm"
                 onClick={() =>
                   update({
-                    items: [
-                      ...draft.items,
-                      { ...emptyLine, gst_rate: vendor?.gst_treatment === "unregistered" ? "0" : "18" },
-                    ],
+                    items: [...draft.items, { ...emptyLine }],
                   })}
               >
                 <Plus className="mr-1 h-4 w-4" />
@@ -386,7 +478,7 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
                         <Input
                           value={item.hsn}
                           onChange={(e) => updateLine(idx, { hsn: e.target.value })}
-                          placeholder="998315"
+                          placeholder="Optional"
                           className={cellInputClass}
                         />
                       </TableCell>
@@ -409,7 +501,11 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
                       <TableCell className="p-0">
                         <Select
                           value={String(Number(item.gst_rate))}
-                          onValueChange={(value) => updateLine(idx, { gst_rate: value })}
+                          onValueChange={(value) =>
+                            updateLine(idx, {
+                              gst_rate: value,
+                              ...(Number(value) === 0 ? { itc_eligible: false } : {}),
+                            })}
                         >
                           <SelectTrigger className="h-9 rounded-none border-0 shadow-none">
                             <SelectValue />
@@ -435,8 +531,8 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
                       <TableCell className="p-0 text-center">
                         <Checkbox
                           aria-label="Input tax credit eligible"
-                          checked={canClaimItc ? item.itc_eligible : false}
-                          disabled={!canClaimItc}
+                          checked={canClaimItc && Number(item.gst_rate) > 0 ? item.itc_eligible : false}
+                          disabled={!canClaimItc || Number(item.gst_rate) === 0}
                           onCheckedChange={(checked) => updateLine(idx, { itc_eligible: checked === true })}
                         />
                       </TableCell>

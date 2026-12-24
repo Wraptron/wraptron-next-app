@@ -61,6 +61,7 @@ const STAFF_ONLY_QUICK_LINK_HREFS = new Set([
   "/projects",
   "/products",
   "/accounts",
+  "/accounts/invoices",
   "/workspace/attendance",
   "/invoices",
   "/settings",

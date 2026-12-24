@@ -1,4 +1,5 @@
 import type { GstTreatment } from "./gst";
+export { invoiceLockState, type InvoiceLockState } from "./invoice-actions";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -3441,22 +3442,6 @@ export interface InvoiceItem {
 
 export type InvoiceStatus = "draft" | "sent" | "void";
 
-/**
- * How an invoice may be changed. Zoho imports keep their own rules; sent
- * Wraptron invoices are read-only and can only be voided. No status is a draft.
- */
-export type InvoiceLockState = "zoho" | "draft" | "sent" | "void";
-
-export function invoiceLockState(
-  invoice: Pick<Invoice, "imported_from_zoho" | "status">,
-): InvoiceLockState {
-  if (invoice.imported_from_zoho === true) return "zoho";
-  const status = String(invoice.status ?? "").trim().toLowerCase();
-  if (!status || status === "draft") return "draft";
-  if (status === "void") return "void";
-  return "sent";
-}
-
 export type InvoiceEventType =
   | "created"
   | "converted_from_quote"
@@ -3515,6 +3500,8 @@ export interface Invoice {
   terms_and_conditions: string;
   authorized_signature: string;
   quote_id?: number | null;
+  quote_number?: string | null;
+  has_live_payments?: boolean;
   project_id?: number | null;
   project_name?: string | null;
   voided_at?: string | null;
@@ -4226,6 +4213,37 @@ export interface BillEvent {
   details: Record<string, unknown>;
 }
 
+export type BillExpenseType = "goods" | "services";
+
+export const PAID_THROUGH_OPTIONS = [
+  { value: "cash", label: "Cash" },
+  { value: "petty_cash", label: "Petty cash" },
+  { value: "bank_transfer", label: "Bank account / Transfer" },
+  { value: "upi", label: "UPI" },
+  { value: "credit_card", label: "Credit card" },
+  { value: "debit_card", label: "Debit card" },
+  { value: "cheque", label: "Cheque" },
+  { value: "undeposited_funds", label: "Undeposited funds" },
+] as const;
+
+export const EXPENSE_ACCOUNT_OPTIONS = [
+  { value: "rent", label: "Rent Expense" },
+  { value: "electricity", label: "Electricity / Power" },
+  { value: "internet_telecom", label: "Internet & Telecom" },
+  { value: "software_subscriptions", label: "Software Subscriptions" },
+  { value: "office_supplies", label: "Office Supplies" },
+  { value: "office_maintenance", label: "Office Maintenance" },
+  { value: "travel", label: "Travel Expense" },
+  { value: "meals_entertainment", label: "Meals & Entertainment" },
+  { value: "marketing", label: "Advertising & Marketing" },
+  { value: "professional_fees", label: "Professional / Legal Fees" },
+  { value: "salaries_wages", label: "Salaries & Wages" },
+  { value: "insurance", label: "Insurance" },
+  { value: "bank_charges", label: "Bank Fees & Charges" },
+  { value: "repairs_maintenance", label: "Repairs & Maintenance" },
+  { value: "other_expense", label: "Other Expenses" },
+] as const;
+
 export interface Bill {
   id: number;
   /** Creator; null once that user has been deleted. */
@@ -4253,6 +4271,9 @@ export interface Bill {
   round_off?: number | null;
   total: number;
   reverse_charge?: boolean | null;
+  expense_type?: BillExpenseType | null;
+  paid_through?: string | null;
+  expense_account?: string | null;
   tax_calc_version?: number | null;
   voided_at?: string | null;
   void_reason?: string | null;
@@ -4267,12 +4288,15 @@ export interface Bill {
 }
 
 export interface CreateBillInput {
-  vendor_id: number;
+  vendor_id?: number | null;
   vendor_bill_number?: string | null;
   bill_date?: string;
   due_date?: string | null;
   place_of_supply_code?: string | null;
   reverse_charge?: boolean;
+  expense_type?: BillExpenseType | null;
+  paid_through?: string | null;
+  expense_account?: string | null;
   round_off?: number | string | null;
   items: Array<{
     item_description: string;

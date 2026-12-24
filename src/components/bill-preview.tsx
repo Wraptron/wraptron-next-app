@@ -1,6 +1,10 @@
 "use client";
 
-import type { Bill } from "@/lib/api";
+import {
+  EXPENSE_ACCOUNT_OPTIONS,
+  PAID_THROUGH_OPTIONS,
+  type Bill,
+} from "@/lib/api";
 import { GST_TREATMENT_LABELS, stateLabel } from "@/lib/gst";
 import {
   Table,
@@ -33,6 +37,14 @@ export function BillPreview({ bill }: { bill: Bill }) {
   const placeOfSupply = bill.place_of_supply_code
     ? stateLabel(bill.place_of_supply_code)
     : bill.place_of_supply;
+  const expenseAccountLabel = bill.expense_account
+    ? (EXPENSE_ACCOUNT_OPTIONS.find((o) => o.value === bill.expense_account)?.label ??
+      bill.expense_account)
+    : null;
+  const paidThroughLabel = bill.paid_through
+    ? (PAID_THROUGH_OPTIONS.find((o) => o.value === bill.paid_through)?.label ??
+      bill.paid_through)
+    : null;
 
   return (
     <div className="space-y-4 text-sm">
@@ -69,6 +81,11 @@ export function BillPreview({ bill }: { bill: Bill }) {
         <div className="space-y-1 text-muted-foreground">
           <div>Payment terms: {bill.payment_terms || "—"}</div>
           <div>Place of supply: {placeOfSupply || "—"}</div>
+          {expenseAccountLabel ? <div>Expense account: {expenseAccountLabel}</div> : null}
+          {bill.expense_type ? (
+            <div className="capitalize">Expense type: {bill.expense_type}</div>
+          ) : null}
+          {paidThroughLabel ? <div>Paid through: {paidThroughLabel}</div> : null}
         </div>
       </div>
 

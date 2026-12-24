@@ -24,7 +24,7 @@ import {
 } from "@/lib/payment-format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -247,95 +247,87 @@ export function PaymentForm({
   };
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Customer</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {!useName ? (
-            <div className="space-y-1.5">
-              <Label>Company</Label>
-              <Select
-                value={customer?.kind === "company" ? String(customer.companyId) : undefined}
-                onValueChange={(v) => setCustomer({ kind: "company", companyId: Number(v) })}
-              >
-                <SelectTrigger className="w-full md:w-[420px]">
-                  <SelectValue placeholder="Select a company" />
-                </SelectTrigger>
-                <SelectContent>
-                  {sortedCompanies.map((c) => (
-                    <SelectItem key={c.company_id} value={String(c.company_id)}>
-                      {companyLabel(c)}
-                      {c.company_name && c.name && c.company_name !== c.name ? ` (${c.name})` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <Label htmlFor="payment-customer-name">Customer name (as on the invoice)</Label>
-              <div className="flex gap-2">
-                <Input
-                  id="payment-customer-name"
-                  className="md:w-[420px]"
-                  value={typedName}
-                  onChange={(e) => setTypedName(e.target.value)}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!typedName.trim()}
-                  onClick={() => setCustomer({ kind: "name", name: typedName.trim() })}
+    <Card>
+      <CardContent className="space-y-6 pt-6">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-1.5 md:col-span-2">
+            {!useName ? (
+              <div className="space-y-1.5">
+                <Label>Company</Label>
+                <Select
+                  value={customer?.kind === "company" ? String(customer.companyId) : undefined}
+                  onValueChange={(v) => setCustomer({ kind: "company", companyId: Number(v) })}
                 >
-                  Find invoices
-                </Button>
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select a company" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sortedCompanies.map((c) => (
+                      <SelectItem key={c.company_id} value={String(c.company_id)}>
+                        {companyLabel(c)}
+                        {c.company_name && c.name && c.company_name !== c.name ? ` (${c.name})` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-            </div>
-          )}
-          <button
-            type="button"
-            className="text-sm text-primary hover:underline"
-            onClick={() => {
-              setUseName(!useName);
-              setCustomer(null);
-            }}
-          >
-            {useName ? "Choose a company instead" : "Customer isn't in Companies? Use the invoice's customer name"}
-          </button>
-          {fieldErrors.customer && <p className="text-sm text-destructive">{fieldErrors.customer}</p>}
-          {fieldErrors.company_id && <p className="text-sm text-destructive">{fieldErrors.company_id}</p>}
-          {open?.needs_company && (
-            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
-              <p className="font-medium">More than one company has this name. Choose which one paid:</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {open.companies.map((c) => (
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="payment-customer-name">Customer name (as on the invoice)</Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id="payment-customer-name"
+                    className="flex-1"
+                    value={typedName}
+                    onChange={(e) => setTypedName(e.target.value)}
+                  />
                   <Button
-                    key={c.company_id}
                     type="button"
-                    size="sm"
                     variant="outline"
-                    onClick={() => {
-                      setUseName(false);
-                      setCustomer({ kind: "company", companyId: c.company_id });
-                    }}
+                    disabled={!typedName.trim()}
+                    onClick={() => setCustomer({ kind: "name", name: typedName.trim() })}
                   >
-                    {c.name}
-                    {c.display_name !== c.name ? ` (${c.display_name})` : ""} · #{c.company_id}
+                    Find invoices
                   </Button>
-                ))}
+                </div>
               </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            )}
+            <button
+              type="button"
+              className="text-xs text-primary hover:underline"
+              onClick={() => {
+                setUseName(!useName);
+                setCustomer(null);
+              }}
+            >
+              {useName ? "Choose a company instead" : "Use customer name"}
+            </button>
+            {fieldErrors.customer && <p className="text-sm text-destructive">{fieldErrors.customer}</p>}
+            {fieldErrors.company_id && <p className="text-sm text-destructive">{fieldErrors.company_id}</p>}
+            {open?.needs_company && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
+                <p className="font-medium">More than one company has this name. Choose which one paid:</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {open.companies.map((c) => (
+                    <Button
+                      key={c.company_id}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setUseName(false);
+                        setCustomer({ kind: "company", companyId: c.company_id });
+                      }}
+                    >
+                      {c.name}
+                      {c.display_name !== c.name ? ` (${c.display_name})` : ""} · #{c.company_id}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Payment</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="payment-date">Payment date</Label>
             <Input
@@ -347,10 +339,11 @@ export function PaymentForm({
             />
             {fieldErrors.payment_date && <p className="text-sm text-destructive">{fieldErrors.payment_date}</p>}
           </div>
+
           <div className="space-y-1.5">
             <Label>Method</Label>
             <Select value={method} onValueChange={(v) => setMethod(v as PaymentMethod)}>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -362,6 +355,7 @@ export function PaymentForm({
               </SelectContent>
             </Select>
           </div>
+
           <div className="space-y-1.5">
             <Label htmlFor="payment-amount">Amount received</Label>
             <Input
@@ -369,10 +363,10 @@ export function PaymentForm({
               inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              placeholder="0.00"
             />
             {fieldErrors.amount && <p className="text-sm text-destructive">{fieldErrors.amount}</p>}
           </div>
+
           <div className="space-y-1.5">
             <Label>TDS deducted by the customer?</Label>
             <RadioGroup
@@ -389,21 +383,27 @@ export function PaymentForm({
                 <Label htmlFor="tds-yes" className="font-normal">Yes</Label>
               </div>
             </RadioGroup>
+            {tdsDeducted && (
+              <div className="space-y-1.5 pt-2">
+                <Label htmlFor="payment-tds">TDS amount</Label>
+                <Input
+                  id="payment-tds"
+                  inputMode="decimal"
+                  value={tdsAmount}
+                  onChange={(e) => setTdsAmount(e.target.value)}
+                />
+                {fieldErrors.tds_amount && <p className="text-sm text-destructive">{fieldErrors.tds_amount}</p>}
+              </div>
+            )}
           </div>
+
           {tdsDeducted && (
-            <div className="space-y-1.5">
-              <Label htmlFor="payment-tds">TDS amount</Label>
-              <Input
-                id="payment-tds"
-                inputMode="decimal"
-                value={tdsAmount}
-                onChange={(e) => setTdsAmount(e.target.value)}
-                placeholder="0.00"
-              />
-              {fieldErrors.tds_amount && <p className="text-sm text-destructive">{fieldErrors.tds_amount}</p>}
-            </div>
+            <p className="text-xs text-muted-foreground md:col-span-2">
+              Amount + TDS settle the invoices. TDS is not counted as cash collected.
+            </p>
           )}
-          <div className="space-y-1.5">
+
+          <div className="space-y-1.5 md:col-span-2">
             <Label htmlFor="payment-reference">Reference (UTR, cheque no.)</Label>
             <Input
               id="payment-reference"
@@ -412,6 +412,7 @@ export function PaymentForm({
               onChange={(e) => setReference(e.target.value)}
             />
           </div>
+
           <div className="space-y-1.5 md:col-span-2">
             <Label htmlFor="payment-notes">Notes</Label>
             <Textarea
@@ -422,25 +423,22 @@ export function PaymentForm({
               onChange={(e) => setNotes(e.target.value)}
             />
           </div>
-          <p className="text-sm text-muted-foreground md:col-span-2">
-            Settles {formatMoney(settledPaise / 100)} of invoices
-            {tdsDeducted ? ` (${formatMoney((amountPaise ?? 0) / 100)} received + ${formatMoney((tdsPaise ?? 0) / 100)} TDS)` : ""}.
-            Only the amount received counts as cash collected.
-          </p>
-        </CardContent>
-      </Card>
+        </div>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
-          <CardTitle className="text-base">Apply to invoices</CardTitle>
-          <Button type="button" size="sm" variant="outline" onClick={autoApply} disabled={settledPaise <= 0 || invoices.length === 0}>
-            Apply oldest first
-          </Button>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {!customer ? (
-            <p className="text-sm text-muted-foreground">Choose the customer to see their open invoices.</p>
-          ) : loadingInvoices ? (
+        <div className="space-y-3 border-t border-border pt-6">
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={autoApply}
+              disabled={settledPaise <= 0 || invoices.length === 0}
+            >
+              Apply oldest first
+            </Button>
+          </div>
+
+          {!customer ? null : loadingInvoices ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
           ) : invoices.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -494,16 +492,15 @@ export function PaymentForm({
                         )}
                         {fieldKey && <p className="mt-1 text-xs text-destructive">{fieldErrors[fieldKey]}</p>}
                       </TableCell>
-                      <TableCell>{invoice.due_date ?? "—"}</TableCell>
-                      <TableCell className="text-right">{formatMoney(invoice.total)}</TableCell>
-                      <TableCell className="text-right">{formatMoney(invoice.balance)}</TableCell>
+                      <TableCell className="whitespace-nowrap tabular-nums">{invoice.due_date ?? "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap text-right tabular-nums">{formatMoney(invoice.total)}</TableCell>
+                      <TableCell className="whitespace-nowrap text-right tabular-nums">{formatMoney(invoice.balance)}</TableCell>
                       <TableCell className="text-right">
                         <Input
                           inputMode="decimal"
-                          className="ml-auto w-[140px] text-right"
+                          className="ml-auto w-[140px] text-right tabular-nums"
                           disabled={!invoice.eligible}
                           value={row?.amount ?? ""}
-                          placeholder="0.00"
                           onChange={(e) => setRow(invoice.id, { amount: e.target.value })}
                         />
                       </TableCell>
@@ -513,6 +510,7 @@ export function PaymentForm({
               </TableBody>
             </Table>
           )}
+
           <div className="flex flex-wrap justify-end gap-6 text-sm">
             <span>Applied: <strong>{formatMoney(allocatedPaise / 100)}</strong></span>
             <span className={remainingPaise === 0 ? "text-muted-foreground" : "text-destructive"}>
@@ -520,24 +518,24 @@ export function PaymentForm({
             </span>
           </div>
           {fieldErrors.allocations && <p className="text-sm text-destructive">{fieldErrors.allocations}</p>}
-        </CardContent>
-      </Card>
-
-      {error && (
-        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {error}
         </div>
-      )}
 
-      <div className="flex justify-end gap-2">
-        <Button asChild variant="outline">
-          <Link href="/accounts/payments">Cancel</Link>
-        </Button>
-        <Button type="button" onClick={submit} disabled={saving || !customer}>
-          {saving ? "Recording…" : "Record payment"}
-        </Button>
-      </div>
-    </div>
+        {error && (
+          <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            {error}
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2">
+          <Button asChild variant="outline">
+            <Link href="/accounts/payments">Cancel</Link>
+          </Button>
+          <Button type="button" onClick={submit} disabled={saving || !customer}>
+            {saving ? "Recording…" : "Record payment"}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
