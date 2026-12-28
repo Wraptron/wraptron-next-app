@@ -87,6 +87,8 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
   const [formError, setFormError] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
   const [dealsOpen, setDealsOpen] = useState(false);
+  const [contactSearch, setContactSearch] = useState("");
+  const [dealSearch, setDealSearch] = useState("");
 
   useEffect(() => {
     if (company) {
@@ -134,19 +136,42 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
 
   useEffect(() => {
     const fetchOptions = async () => {
-      try {
-        const [contactsRes, dealsRes] = await Promise.all([
-          contactsApi.getAll({ limit: 1000 }),
-          dealsApi.getAll({ limit: 1000 }),
-        ]);
-        setContacts(contactsRes.data);
-        setDeals(dealsRes.data);
-      } catch (error) {
-        console.error("Error fetching options:", error);
+      const [contactsResult, dealsResult] = await Promise.allSettled([
+        contactsApi.getAll({ limit: 1000 }),
+        dealsApi.getAll({ limit: 1000 }),
+      ]);
+      if (contactsResult.status === "fulfilled") {
+        setContacts(contactsResult.value.data ?? []);
+      } else {
+        console.error("Error fetching contacts:", contactsResult.reason);
+      }
+      if (dealsResult.status === "fulfilled") {
+        setDeals(dealsResult.value.data ?? []);
+      } else {
+        console.error("Error fetching deals:", dealsResult.reason);
       }
     };
-    fetchOptions();
+    void fetchOptions();
   }, []);
+
+  const selectedContactIds = formData.contacts_associated || [];
+  const selectedDealIds = formData.deals_associated || [];
+
+  const filteredContacts = contacts.filter((contact) => {
+    const q = contactSearch.trim().toLowerCase();
+    if (!q) return true;
+    const name = [contact.first_name, contact.last_name]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return name.includes(q);
+  });
+
+  const filteredDeals = deals.filter((deal) => {
+    const q = dealSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (deal.title || "").toLowerCase().includes(q);
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -354,7 +379,14 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <div className="space-y-1.5">
         <Label htmlFor="contacts">Contacts Associated</Label>
-        <Popover open={contactsOpen} onOpenChange={setContactsOpen}>
+        <Popover
+          modal={true}
+          open={contactsOpen}
+          onOpenChange={(open) => {
+            setContactsOpen(open);
+            if (!open) setContactSearch("");
+          }}
+        >
           <PopoverTrigger asChild>
             <Button
               id="contacts"
@@ -364,52 +396,57 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
               aria-expanded={contactsOpen}
               className="w-full justify-between font-normal text-left"
             >
-              {formData.contacts_associated && formData.contacts_associated.length > 0
-                ? `${formData.contacts_associated.length} contact${formData.contacts_associated.length === 1 ? "" : "s"} selected`
+              {selectedContactIds.length > 0
+                ? `${selectedContactIds.length} contact${selectedContactIds.length === 1 ? "" : "s"} selected`
                 : "Select contacts"}
               <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
-            <Command>
-              <CommandInput placeholder="Search contacts..." />
+          <PopoverContent className="z-[60] w-[var(--radix-popover-trigger-width)] p-0" align="start">
+            <Command shouldFilter={false}>
+              <CommandInput
+                placeholder="Search contacts..."
+                value={contactSearch}
+                onValueChange={setContactSearch}
+              />
               <CommandList>
-                <CommandEmpty>No contact found.</CommandEmpty>
-                <CommandGroup>
-                  {contacts.map((contact) => {
-                    const name = [contact.first_name, contact.last_name]
-                      .filter(Boolean)
-                      .join(" ");
-                    const isSelected = Boolean(
-                      formData.contacts_associated?.includes(contact.id),
-                    );
-                    return (
-                      <CommandItem
-                        key={contact.id}
-                        value={name || String(contact.id)}
-                        onSelect={() => {
-                          setFormData((prev) => {
-                            const current = prev.contacts_associated || [];
-                            const next = current.includes(contact.id)
-                              ? current.filter((id) => id !== contact.id)
-                              : [...current, contact.id];
-                            return { ...prev, contacts_associated: next };
-                          });
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4 shrink-0",
-                            isSelected ? "opacity-100" : "opacity-0",
-                          )}
-                        />
-                        <span className="truncate">
-                          {name || `Contact #${contact.id}`}
-                        </span>
-                      </CommandItem>
-                    );
-                  })}
-                </CommandGroup>
+                {filteredContacts.length === 0 ? (
+                  <CommandEmpty>No contact found.</CommandEmpty>
+                ) : (
+                  <CommandGroup>
+                    {filteredContacts.map((contact) => {
+                      const name = [contact.first_name, contact.last_name]
+                        .filter(Boolean)
+                        .join(" ");
+                      const isSelected = selectedContactIds.includes(contact.id);
+                      return (
+                        <CommandItem
+                          key={contact.id}
+                          value={String(contact.id)}
+                          onSelect={() => {
+                            setFormData((prev) => {
+                              const current = prev.contacts_associated || [];
+                              const next = current.includes(contact.id)
+                                ? current.filter((id) => id !== contact.id)
+                                : [...current, contact.id];
+                              return { ...prev, contacts_associated: next };
+                            });
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4 shrink-0",
+                              isSelected ? "opacity-100" : "opacity-0",
+                            )}
+                          />
+                          <span className="truncate">
+                            {name || `Contact #${contact.id}`}
+                          </span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
               </CommandList>
             </Command>
           </PopoverContent>
@@ -449,7 +486,14 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
 
       <div className="space-y-1.5">
         <Label htmlFor="deals">Deals Associated</Label>
-        <Popover open={dealsOpen} onOpenChange={setDealsOpen}>
+        <Popover
+          modal={true}
+          open={dealsOpen}
+          onOpenChange={(open) => {
+            setDealsOpen(open);
+            if (!open) setDealSearch("");
+          }}
+        >
           <PopoverTrigger asChild>
             <Button
               id="deals"
@@ -459,47 +503,52 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
               aria-expanded={dealsOpen}
               className="w-full justify-between font-normal text-left"
             >
-              {formData.deals_associated && formData.deals_associated.length > 0
-                ? `${formData.deals_associated.length} deal${formData.deals_associated.length === 1 ? "" : "s"} selected`
+              {selectedDealIds.length > 0
+                ? `${selectedDealIds.length} deal${selectedDealIds.length === 1 ? "" : "s"} selected`
                 : "Select deals"}
               <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
-            <Command>
-              <CommandInput placeholder="Search deals..." />
+          <PopoverContent className="z-[60] w-[var(--radix-popover-trigger-width)] p-0" align="start">
+            <Command shouldFilter={false}>
+              <CommandInput
+                placeholder="Search deals..."
+                value={dealSearch}
+                onValueChange={setDealSearch}
+              />
               <CommandList>
-                <CommandEmpty>No deal found.</CommandEmpty>
-                <CommandGroup>
-                  {deals.map((deal) => {
-                    const isSelected = Boolean(
-                      formData.deals_associated?.includes(deal.id),
-                    );
-                    return (
-                      <CommandItem
-                        key={deal.id}
-                        value={deal.title || String(deal.id)}
-                        onSelect={() => {
-                          setFormData((prev) => {
-                            const current = prev.deals_associated || [];
-                            const next = current.includes(deal.id)
-                              ? current.filter((id) => id !== deal.id)
-                              : [...current, deal.id];
-                            return { ...prev, deals_associated: next };
-                          });
-                        }}
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4 shrink-0",
-                            isSelected ? "opacity-100" : "opacity-0",
-                          )}
-                        />
-                        <span className="truncate">{deal.title}</span>
-                      </CommandItem>
-                    );
-                  })}
-                </CommandGroup>
+                {filteredDeals.length === 0 ? (
+                  <CommandEmpty>No deal found.</CommandEmpty>
+                ) : (
+                  <CommandGroup>
+                    {filteredDeals.map((deal) => {
+                      const isSelected = selectedDealIds.includes(deal.id);
+                      return (
+                        <CommandItem
+                          key={deal.id}
+                          value={String(deal.id)}
+                          onSelect={() => {
+                            setFormData((prev) => {
+                              const current = prev.deals_associated || [];
+                              const next = current.includes(deal.id)
+                                ? current.filter((id) => id !== deal.id)
+                                : [...current, deal.id];
+                              return { ...prev, deals_associated: next };
+                            });
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4 shrink-0",
+                              isSelected ? "opacity-100" : "opacity-0",
+                            )}
+                          />
+                          <span className="truncate">{deal.title}</span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
               </CommandList>
             </Command>
           </PopoverContent>

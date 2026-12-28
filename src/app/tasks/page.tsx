@@ -635,6 +635,8 @@ export default function TasksBoardPage() {
   }, [boardRes?.data]);
 
   const tasks = tasksOverride ?? (boardRes?.data ?? []);
+  const boardDataRef = useRef<BoardTask[]>(boardRes?.data ?? []);
+  boardDataRef.current = boardRes?.data ?? [];
   const statuses = statusesRes?.data ?? [];
   const employees = employeesRes?.data ?? [];
 
@@ -674,13 +676,13 @@ export default function TasksBoardPage() {
   const setTasks = useCallback<React.Dispatch<React.SetStateAction<BoardTask[]>>>(
     (action) => {
       setTasksOverride((prev) => {
-        const base = prev ?? (boardRes?.data ?? []);
+        const base = prev ?? boardDataRef.current;
         return typeof action === "function"
           ? (action as (prev: BoardTask[]) => BoardTask[])(base)
           : action;
       });
     },
-    [boardRes?.data],
+    [],
   );
 
   const loadTasks = useCallback(async () => {
@@ -935,7 +937,7 @@ export default function TasksBoardPage() {
         }
       }
     },
-    [mutateBoard, reorderTasks],
+    [mutateBoard, reorderTasks, setTasks],
   );
 
   const handleInlineStatusChange = useCallback(
