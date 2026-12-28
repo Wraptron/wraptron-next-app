@@ -320,7 +320,7 @@ export default function SideNav() {
             <DialogHeader>
               <DialogTitle>About Wraptron</DialogTitle>
               <DialogDescription className="text-pretty">
-                Wraptron helps you run day-to-day business operations—sales,
+                Wraptron helps you run day-to-day business operations—growth,
                 projects, products, workspace, and accounts—in one place.
               </DialogDescription>
             </DialogHeader>

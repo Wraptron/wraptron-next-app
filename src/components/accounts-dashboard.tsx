@@ -924,57 +924,40 @@ export function AccountsDashboard() {
             money={money}
           />
 
-          <div className="grid gap-4 lg:grid-cols-3">
-            <MoneyTrendCard
-              dashboard={dashboard}
-              loading={loading}
-              money={money}
-              className="lg:col-span-2"
-            />
-            <ExpenseCategoriesCard
-              dashboard={dashboard}
-              loading={loading}
-              periodLabel={periodLabel}
-              money={money}
-            />
-          </div>
+          <Tabs defaultValue="profit-loss" className="space-y-4">
+            <TabsList>
+              <TabsTrigger value="profit-loss">
+                <FileText className="mr-1.5 h-4 w-4" />
+                Profit &amp; loss
+              </TabsTrigger>
+              <TabsTrigger value="cash-flow">
+                <TrendingDown className="mr-1.5 h-4 w-4" />
+                Cash flow statement
+              </TabsTrigger>
+            </TabsList>
 
-          <ReceivablesCard dashboard={dashboard} loading={loading} money={money} />
+            <TabsContent value="profit-loss">
+              <FinancialReportTable
+                title="Profit and loss statement"
+                description={`Accrual basis · ${periodLabel.toLowerCase()}`}
+                lines={dashboard?.profit_and_loss ?? []}
+                loading={loading}
+                formatMoney={formatMoney}
+              />
+            </TabsContent>
+
+            <TabsContent value="cash-flow">
+              <FinancialReportTable
+                title="Cash flow statement"
+                description={`Cash basis · ${periodLabel.toLowerCase()}`}
+                lines={dashboard?.cash_flow ?? []}
+                loading={loading}
+                formatMoney={formatMoney}
+              />
+            </TabsContent>
+          </Tabs>
         </>
       )}
-
-      <Tabs defaultValue="profit-loss" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="profit-loss">
-            <FileText className="mr-1.5 h-4 w-4" />
-            Profit &amp; loss
-          </TabsTrigger>
-          <TabsTrigger value="cash-flow">
-            <TrendingDown className="mr-1.5 h-4 w-4" />
-            Cash flow statement
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="profit-loss">
-          <FinancialReportTable
-            title="Profit and loss statement"
-            description={`Accrual basis · ${periodLabel.toLowerCase()}`}
-            lines={dashboard?.profit_and_loss ?? []}
-            loading={loading}
-            formatMoney={formatMoney}
-          />
-        </TabsContent>
-
-        <TabsContent value="cash-flow">
-          <FinancialReportTable
-            title="Cash flow statement"
-            description={`Cash basis · ${periodLabel.toLowerCase()}`}
-            lines={dashboard?.cash_flow ?? []}
-            loading={loading}
-            formatMoney={formatMoney}
-          />
-        </TabsContent>
-      </Tabs>
     </div>
   );
 }

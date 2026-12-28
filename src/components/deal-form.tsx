@@ -36,6 +36,8 @@ import {
 } from "@/lib/api";
 import { useCurrency } from "@/contexts/currency-context";
 import { usePermission } from "@/hooks/use-permission";
+import { LostReasonDialog } from "@/components/lost-reason-dialog";
+import { isLostDealStage, isLostDealState } from "@/lib/deal-stage";
 
 interface DealFormProps {
   deal?: Deal;
@@ -65,6 +67,9 @@ export function DealForm({ deal, onSuccess, onCancel }: DealFormProps) {
   const can = usePermission();
   const canCreateCompany = can("sales.create");
   const [loading, setLoading] = useState(false);
+  const [pendingLostPayload, setPendingLostPayload] =
+    useState<CreateDealInput | null>(null);
+  const [lostDialogError, setLostDialogError] = useState<string | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [salesStages, setSalesStages] = useState<SalesStage[]>([]);
@@ -161,23 +166,13 @@ export function DealForm({ deal, onSuccess, onCancel }: DealFormProps) {
     fetchOptions();
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveDeal = async (dataToSend: CreateDealInput) => {
     setLoading(true);
+    setLostDialogError(null);
     try {
-      const dataToSend: CreateDealInput = {
-        title: formData.title,
-        stage: formData.stage || defaultStage,
-        currency: formData.currency || defaultCurrency,
-        expected_close_date: formData.expected_close_date || undefined,
-        value: formData.value || undefined,
-        contacts_associated: formData.contacts_associated || [],
-        companies_associated: formData.companies_associated || [],
-      };
-      
       // Remove undefined fields when creating (not updating)
       if (!deal) {
-        Object.keys(dataToSend).forEach(key => {
+        Object.keys(dataToSend).forEach((key) => {
           if (dataToSend[key as keyof CreateDealInput] === undefined) {
             delete dataToSend[key as keyof CreateDealInput];
           }
@@ -189,13 +184,45 @@ export function DealForm({ deal, onSuccess, onCancel }: DealFormProps) {
       } else {
         await dealsApi.create(dataToSend);
       }
+      setPendingLostPayload(null);
       onSuccess();
     } catch (error) {
       console.error("Error saving deal:", error);
-      alert("Failed to save deal. Please try again.");
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to save deal. Please try again.";
+      if (pendingLostPayload) {
+        setLostDialogError(message);
+      } else {
+        alert(message);
+      }
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextStage = formData.stage || defaultStage;
+    const dataToSend: CreateDealInput = {
+      title: formData.title,
+      stage: nextStage,
+      currency: formData.currency || defaultCurrency,
+      expected_close_date: formData.expected_close_date || undefined,
+      value: formData.value || undefined,
+      contacts_associated: formData.contacts_associated || [],
+      companies_associated: formData.companies_associated || [],
+    };
+
+    const wasLost = deal ? isLostDealState(deal.stage, deal.status) : false;
+    if (!wasLost && isLostDealStage(nextStage)) {
+      setLostDialogError(null);
+      setPendingLostPayload(dataToSend);
+      return;
+    }
+
+    await saveDeal(dataToSend);
   };
 
   const handleCreateContact = async () => {
@@ -599,6 +626,20 @@ export function DealForm({ deal, onSuccess, onCancel }: DealFormProps) {
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : deal ? "Update" : "Create"}
         </Button>
       </div>
+      <LostReasonDialog
+        open={Boolean(pendingLostPayload)}
+        dealTitle={pendingLostPayload?.title}
+        submitting={loading}
+        error={lostDialogError}
+        onCancel={() => {
+          setPendingLostPayload(null);
+          setLostDialogError(null);
+        }}
+        onConfirm={(trimmedReason) => {
+          if (!pendingLostPayload) return;
+          void saveDeal({ ...pendingLostPayload, lost_reason: trimmedReason });
+        }}
+      />
     </form>
   );
 }

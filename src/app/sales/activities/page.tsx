@@ -168,9 +168,8 @@ export default function SalesActivitiesPage() {
           <p className="text-sm text-muted-foreground">
             {loading
               ? "Loading…"
-              : `${total} activit${total === 1 ? "y" : "ies"}${
-                  collectionFilters.isFiltering ? " (filtered)" : ""
-                }`}
+              : `${total} activit${total === 1 ? "y" : "ies"}${collectionFilters.isFiltering ? " (filtered)" : ""
+              }`}
           </p>
         </div>
         <CollectionPageToolbar

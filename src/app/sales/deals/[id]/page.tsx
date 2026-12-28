@@ -278,6 +278,27 @@ export default function DealDetailPage() {
                   </p>
                 </div>
               </div>
+              {deal.lost_reason && (
+                <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-destructive">
+                    Lost reason
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-foreground">
+                    {deal.lost_reason}
+                  </p>
+                  {(deal.lost_by_name || deal.lost_at) && (
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {deal.lost_by_name ? `Marked lost by ${deal.lost_by_name}` : "Marked lost"}
+                      {deal.lost_at
+                        ? ` on ${new Date(deal.lost_at).toLocaleString(undefined, {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                          })}`
+                        : ""}
+                    </p>
+                  )}
+                </div>
+              )}
               {deal.description && (
                 <div className="pt-4 border-t border-border">
                   <p className="text-sm font-medium text-muted-foreground mb-2">

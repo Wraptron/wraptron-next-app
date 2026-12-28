@@ -2482,6 +2482,9 @@ export interface Deal {
   notes?: string;
   status: string;
   lost_reason?: string;
+  lost_at?: string;
+  lost_by?: number;
+  lost_by_name?: string;
   next_follow_up_date?: string;
   created_by?: number;
   updated_by?: number;
@@ -2513,6 +2516,7 @@ export interface CreateDealInput {
   tags?: string[];
   notes?: string;
   status?: string;
+  lost_reason?: string;
   next_follow_up_date?: string;
   contacts_associated?: number[];
   companies_associated?: number[];
