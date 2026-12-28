@@ -46,6 +46,8 @@ import {
 } from "@/components/ui/dialog";
 import { DealFormSheet } from "@/components/deal-form-sheet";
 import { DealImportSheet } from "@/components/deal-import-sheet";
+import { LostReasonDialog } from "@/components/lost-reason-dialog";
+import { isLostDealStage, isLostDealState } from "@/lib/deal-stage";
 import { RefreshCw, Edit, Trash2, FileDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageShell } from "@/components/page-shell";
@@ -323,6 +325,11 @@ const DealCard = ({
           <DealMetaRow label="Probability:">
             {deal.probability ?? 0}%
           </DealMetaRow>
+          {deal.lost_reason ? (
+            <DealMetaRow label="Lost reason:" title={deal.lost_reason}>
+              <span className="text-destructive/90">{deal.lost_reason}</span>
+            </DealMetaRow>
+          ) : null}
         </div>
       </CardContent>
     </Card>
@@ -437,6 +444,14 @@ const DealKanbanCard = ({
             </div>
           )}
           <div className="mt-1">{deal.probability ?? 0}% probability</div>
+          {deal.lost_reason ? (
+            <div
+              className="mt-1 truncate text-destructive/90"
+              title={deal.lost_reason}
+            >
+              Lost: {deal.lost_reason}
+            </div>
+          ) : null}
         </div>
       </CardContent>
     </Card>
@@ -456,6 +471,12 @@ export default function DealsPage() {
   const [selectedDeals, setSelectedDeals] = useState<number[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [pendingLostMove, setPendingLostMove] = useState<{
+    deal: Deal;
+    newStage: string;
+  } | null>(null);
+  const [lostMoveSubmitting, setLostMoveSubmitting] = useState(false);
+  const [lostMoveError, setLostMoveError] = useState<string | null>(null);
 
   const defaultStageNames = [
     "new lead",
@@ -645,6 +666,13 @@ export default function DealsPage() {
     const newStage = stageMatch?.name ?? toColumnId;
     if (newStage.toLowerCase() === deal.stage?.toLowerCase()) return;
 
+    const wasLost = isLostDealState(deal.stage, deal.status);
+    if (!wasLost && isLostDealStage(newStage)) {
+      setLostMoveError(null);
+      setPendingLostMove({ deal, newStage });
+      return;
+    }
+
     const oldStage = deal.stage;
     setDeals((prev) =>
       prev.map((d) => (d.id === deal.id ? { ...d, stage: newStage } : d)),
@@ -663,6 +691,38 @@ export default function DealsPage() {
         prev.map((d) => (d.id === deal.id ? { ...d, stage: oldStage } : d)),
       );
       console.error("Failed to update deal stage", err);
+    }
+  };
+
+  const handleCancelLostMove = () => {
+    setPendingLostMove(null);
+    setLostMoveError(null);
+    // Force Kanban board to re-sync from unchanged deal stages so the card returns to its original column.
+    setDeals((prev) => [...prev]);
+  };
+
+  const handleConfirmLostMove = async (trimmedReason: string) => {
+    if (!pendingLostMove) return;
+    const { deal, newStage } = pendingLostMove;
+    setLostMoveSubmitting(true);
+    setLostMoveError(null);
+    try {
+      const updated = await dealsApi.update(Number(deal.id), {
+        stage: newStage,
+        lost_reason: trimmedReason,
+      });
+      void mutateResource("/api/deals");
+      setDeals((prev) =>
+        prev.map((d) => (d.id === deal.id ? { ...d, ...updated } : d)),
+      );
+      setPendingLostMove(null);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to mark deal as lost.";
+      setLostMoveError(message);
+      setDeals((prev) => [...prev]);
+    } finally {
+      setLostMoveSubmitting(false);
     }
   };
 
@@ -911,6 +971,15 @@ export default function DealsPage() {
         open={importSheetOpen}
         onOpenChange={setImportSheetOpen}
         onSuccess={handleFormSuccess}
+      />
+
+      <LostReasonDialog
+        open={Boolean(pendingLostMove)}
+        dealTitle={pendingLostMove ? dealDisplayTitle(pendingLostMove.deal) : undefined}
+        submitting={lostMoveSubmitting}
+        error={lostMoveError}
+        onCancel={handleCancelLostMove}
+        onConfirm={handleConfirmLostMove}
       />
 
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

@@ -47,6 +47,8 @@ import { dealsApi, contactsApi, companiesApi, type Deal, type CreateDealInput, t
 import { useCurrency } from "@/contexts/currency-context";
 import { usePermission } from "@/hooks/use-permission";
 import { DEFAULT_DEAL_STAGES, useSalesStages } from "@/hooks/use-sales-stages";
+import { LostReasonDialog } from "@/components/lost-reason-dialog";
+import { isLostDealStage, isLostDealState } from "@/lib/deal-stage";
 
 const MAIN_CONTENT_PORTAL_ID = "main-content-portal";
 const DEAL_FORM_ID = "deal-form-sheet-form";
@@ -78,6 +80,9 @@ export function DealFormSheet({
   const can = usePermission();
   const canCreateCompany = can("sales.create");
   const [loading, setLoading] = useState(false);
+  const [pendingLostPayload, setPendingLostPayload] =
+    useState<CreateDealInput | null>(null);
+  const [lostDialogError, setLostDialogError] = useState<string | null>(null);
   const [formData, setFormData] = useState(initialFormState);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -204,36 +209,57 @@ export function DealFormSheet({
     onOpenChange(next);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveDeal = async (payload: CreateDealInput) => {
     setLoading(true);
+    setLostDialogError(null);
     try {
-      const primaryContactId = formData.contact_ids[0];
-      const payload: CreateDealInput = {
-        title: formData.title.trim() || "Deal",
-        stage: formData.stage || "New Lead",
-        currency: defaultCurrency,
-        contact_id: primaryContactId ?? undefined,
-        company_id: formData.company_id ?? undefined,
-        contacts_associated: formData.contact_ids,
-        companies_associated: formData.company_id ? [formData.company_id] : [],
-        value: formData.value ? Number(formData.value) : undefined,
-        expected_close_date: formData.expected_close_date || undefined,
-        description: formData.description.trim() || undefined,
-      };
       if (deal) {
         await dealsApi.update(deal.id, payload);
       } else {
         await dealsApi.create(payload);
       }
+      setPendingLostPayload(null);
       handleOpenChange(false);
       onSuccess();
     } catch (err) {
       console.error("Failed to save deal:", err);
-      alert("Failed to save deal. Please try again.");
+      const message =
+        err instanceof Error ? err.message : "Failed to save deal. Please try again.";
+      if (pendingLostPayload) {
+        setLostDialogError(message);
+      } else {
+        alert(message);
+      }
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const primaryContactId = formData.contact_ids[0];
+    const nextStage = formData.stage || "New Lead";
+    const payload: CreateDealInput = {
+      title: formData.title.trim() || "Deal",
+      stage: nextStage,
+      currency: defaultCurrency,
+      contact_id: primaryContactId ?? undefined,
+      company_id: formData.company_id ?? undefined,
+      contacts_associated: formData.contact_ids,
+      companies_associated: formData.company_id ? [formData.company_id] : [],
+      value: formData.value ? Number(formData.value) : undefined,
+      expected_close_date: formData.expected_close_date || undefined,
+      description: formData.description.trim() || undefined,
+    };
+
+    const wasLost = deal ? isLostDealState(deal.stage, deal.status) : false;
+    if (!wasLost && isLostDealStage(nextStage)) {
+      setLostDialogError(null);
+      setPendingLostPayload(payload);
+      return;
+    }
+
+    await saveDeal(payload);
   };
 
   const toggleContact = (contactId: number) => {
@@ -688,6 +714,20 @@ export function DealFormSheet({
             </Button>
           </SheetFooter>
         </form>
+        <LostReasonDialog
+          open={Boolean(pendingLostPayload)}
+          dealTitle={pendingLostPayload?.title}
+          submitting={loading}
+          error={lostDialogError}
+          onCancel={() => {
+            setPendingLostPayload(null);
+            setLostDialogError(null);
+          }}
+          onConfirm={(trimmedReason) => {
+            if (!pendingLostPayload) return;
+            void saveDeal({ ...pendingLostPayload, lost_reason: trimmedReason });
+          }}
+        />
       </SheetContent>
     </Sheet>
   );

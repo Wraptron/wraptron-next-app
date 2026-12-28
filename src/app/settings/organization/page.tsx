@@ -57,7 +57,7 @@ const MODULE_MATRIX: ReadonlyArray<{
   label: string;
   actions: readonly string[];
 }> = [
-  { key: "sales", label: "Sales", actions: ["read", "create", "update", "delete"] },
+  { key: "sales", label: "Growth", actions: ["read", "create", "update", "delete"] },
   { key: "projects", label: "Projects", actions: ["read", "create", "update", "delete"] },
   { key: "tasks", label: "Tasks", actions: ["read", "create", "update", "delete"] },
   { key: "products", label: "Products", actions: ["read", "create", "update", "delete"] },

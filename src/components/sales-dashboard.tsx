@@ -50,12 +50,12 @@ const PERIOD_OPTIONS: {
   label: string;
   shortLabel: string;
 }[] = [
-  { value: "today", label: "Today", shortLabel: "Today" },
-  { value: "week", label: "This week", shortLabel: "Week" },
-  { value: "month", label: "This month", shortLabel: "Month" },
-  { value: "quarter", label: "This quarter", shortLabel: "Quarter" },
-  { value: "year", label: "This year", shortLabel: "Year" },
-];
+    { value: "today", label: "Today", shortLabel: "Today" },
+    { value: "week", label: "This week", shortLabel: "Week" },
+    { value: "month", label: "This month", shortLabel: "Month" },
+    { value: "quarter", label: "This quarter", shortLabel: "Quarter" },
+    { value: "year", label: "This year", shortLabel: "Year" },
+  ];
 
 const funnelChartConfig = {
   total_value: {
@@ -530,51 +530,51 @@ export function SalesDashboard() {
                       return value.toLocaleString();
                     }}
                   />
-                <ChartTooltip
-                  content={({ active, payload }) => {
-                    if (!active || !payload?.length) return null;
-                    const value = payload[0]?.value;
-                    const row = payload[0]?.payload as {
-                      tooltipLabel?: string;
-                      label?: string;
-                    };
-                    return (
-                      <div className="grid min-w-[10rem] gap-1.5 rounded-lg border border-border/50 bg-background/95 px-3 py-2 text-xs shadow-xl backdrop-blur-sm">
-                        <span className="font-medium text-foreground">
-                          {row.tooltipLabel ?? row.label}
-                        </span>
-                        <span className="font-mono text-sm font-semibold text-foreground">
-                          {formatCurrency(Number(value))}
-                        </span>
-                      </div>
-                    );
-                  }}
-                />
-                <Area
-                  type="natural"
-                  dataKey="revenue"
-                  stroke="var(--color-revenue)"
-                  strokeWidth={2.5}
-                  fill={`url(#${REVENUE_AREA_GRADIENT_ID})`}
-                  dot={
-                    revenueChartData.length <= 16
-                      ? {
+                  <ChartTooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null;
+                      const value = payload[0]?.value;
+                      const row = payload[0]?.payload as {
+                        tooltipLabel?: string;
+                        label?: string;
+                      };
+                      return (
+                        <div className="grid min-w-[10rem] gap-1.5 rounded-lg border border-border/50 bg-background/95 px-3 py-2 text-xs shadow-xl backdrop-blur-sm">
+                          <span className="font-medium text-foreground">
+                            {row.tooltipLabel ?? row.label}
+                          </span>
+                          <span className="font-mono text-sm font-semibold text-foreground">
+                            {formatCurrency(Number(value))}
+                          </span>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Area
+                    type="natural"
+                    dataKey="revenue"
+                    stroke="var(--color-revenue)"
+                    strokeWidth={2.5}
+                    fill={`url(#${REVENUE_AREA_GRADIENT_ID})`}
+                    dot={
+                      revenueChartData.length <= 16
+                        ? {
                           r: 3.5,
                           fill: "hsl(var(--background))",
                           stroke: "var(--color-revenue)",
                           strokeWidth: 2,
                         }
-                      : false
-                  }
-                  activeDot={{
-                    r: 6,
-                    fill: "var(--color-revenue)",
-                    stroke: "hsl(var(--background))",
-                    strokeWidth: 2,
-                  }}
-                />
-              </AreaChart>
-            </ChartContainer>
+                        : false
+                    }
+                    activeDot={{
+                      r: 6,
+                      fill: "var(--color-revenue)",
+                      stroke: "hsl(var(--background))",
+                      strokeWidth: 2,
+                    }}
+                  />
+                </AreaChart>
+              </ChartContainer>
             </div>
           )}
         </CardContent>
@@ -623,67 +623,67 @@ export function SalesDashboard() {
                       ),
                     }}
                   >
-                  <BarChart
-                    data={funnelChartData}
-                    layout="vertical"
-                    margin={{ left: 8, right: 16, top: 8, bottom: 8 }}
-                  >
-                    <CartesianGrid horizontal={false} />
-                    <XAxis
-                      type="number"
-                      allowDecimals={false}
-                      domain={[0, maxFunnelValue]}
-                      tickLine={false}
-                      axisLine={false}
-                      tickFormatter={(value: number) => {
-                        if (value >= 1_000_000) {
-                          return `${(value / 1_000_000).toFixed(1)}M`;
-                        }
-                        if (value >= 1_000) {
-                          return `${(value / 1_000).toFixed(0)}K`;
-                        }
-                        return value.toLocaleString();
-                      }}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="stage"
-                      width={140}
-                      tickLine={false}
-                      axisLine={false}
-                      tickMargin={8}
-                      tick={{ fontSize: 12 }}
-                    />
-                    <ChartTooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload?.length) return null;
-                        const row = payload[0]?.payload as {
-                          stage?: string;
-                          deal_count?: number;
-                          total_value?: number;
-                        };
-                        return (
-                          <div className="grid min-w-[8rem] gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
-                            <span className="font-medium">{row?.stage}</span>
-                            <span className="text-muted-foreground">
-                              {(row?.deal_count ?? 0).toLocaleString()} deal
-                              {(row?.deal_count ?? 0) === 1 ? "" : "s"}
-                            </span>
-                            <span className="font-mono text-foreground">
-                              {formatCurrency(row?.total_value ?? 0)}
-                            </span>
-                          </div>
-                        );
-                      }}
-                    />
-                    <Bar
-                      dataKey="total_value"
-                      fill="var(--color-total_value)"
-                      radius={[0, 6, 6, 0]}
-                      barSize={24}
-                    />
-                  </BarChart>
-                </ChartContainer>
+                    <BarChart
+                      data={funnelChartData}
+                      layout="vertical"
+                      margin={{ left: 8, right: 16, top: 8, bottom: 8 }}
+                    >
+                      <CartesianGrid horizontal={false} />
+                      <XAxis
+                        type="number"
+                        allowDecimals={false}
+                        domain={[0, maxFunnelValue]}
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(value: number) => {
+                          if (value >= 1_000_000) {
+                            return `${(value / 1_000_000).toFixed(1)}M`;
+                          }
+                          if (value >= 1_000) {
+                            return `${(value / 1_000).toFixed(0)}K`;
+                          }
+                          return value.toLocaleString();
+                        }}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="stage"
+                        width={140}
+                        tickLine={false}
+                        axisLine={false}
+                        tickMargin={8}
+                        tick={{ fontSize: 12 }}
+                      />
+                      <ChartTooltip
+                        content={({ active, payload }) => {
+                          if (!active || !payload?.length) return null;
+                          const row = payload[0]?.payload as {
+                            stage?: string;
+                            deal_count?: number;
+                            total_value?: number;
+                          };
+                          return (
+                            <div className="grid min-w-[8rem] gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+                              <span className="font-medium">{row?.stage}</span>
+                              <span className="text-muted-foreground">
+                                {(row?.deal_count ?? 0).toLocaleString()} deal
+                                {(row?.deal_count ?? 0) === 1 ? "" : "s"}
+                              </span>
+                              <span className="font-mono text-foreground">
+                                {formatCurrency(row?.total_value ?? 0)}
+                              </span>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Bar
+                        dataKey="total_value"
+                        fill="var(--color-total_value)"
+                        radius={[0, 6, 6, 0]}
+                        barSize={24}
+                      />
+                    </BarChart>
+                  </ChartContainer>
                 </div>
               </>
             )}

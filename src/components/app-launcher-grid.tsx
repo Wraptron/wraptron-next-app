@@ -45,7 +45,7 @@ interface BuiltinApp {
 const BUILTIN_APPS: BuiltinApp[] = [
   {
     id: "crm",
-    name: "Sales",
+    name: "Growth",
     description: "Deals, contacts, and companies",
     icon: TrendingUp,
     href: "/sales/dashboard",

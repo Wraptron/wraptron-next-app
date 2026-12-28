@@ -104,6 +104,7 @@ function rowToDealInput(
     probability: num(row.probability) ?? 0,
     expected_close_date: row.expected_close_date || row["expected_close_date"] || undefined,
     description: row.description || undefined,
+    lost_reason: row.lost_reason || undefined,
   };
 }
 

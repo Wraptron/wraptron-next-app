@@ -54,7 +54,7 @@ export type DashboardQuickLink = {
 const DEFAULT_QUICK_LINKS: DashboardQuickLink[] = [
   {
     href: "/sales/deals",
-    title: "Sales",
+    title: "Growth",
     description: "Deals, contacts, and pipeline",
     icon: TrendingUp,
   },
@@ -145,7 +145,7 @@ export interface DashboardModule {
 const FALLBACK_MODULES: DashboardModule[] = [
   {
     id: "sales",
-    title: "Sales",
+    title: "Growth",
     description: "Deals created and pipeline trend",
     href: "/sales/deals",
     metricKey: "deals",

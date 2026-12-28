@@ -11,8 +11,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { companiesApi, contactsApi, dealsApi, getApiFieldErrors, type Company, type CreateCompanyInput, type Contact, type Deal } from "@/lib/api";
 import { GstStateSelect, GstTreatmentSelect, GstinInput } from "@/components/gst-fields";
 import { isGstTreatment, requiresGstin, validatePartyGst, type GstTreatment } from "@/lib/gst";
@@ -71,6 +85,8 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
   });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [contactsOpen, setContactsOpen] = useState(false);
+  const [dealsOpen, setDealsOpen] = useState(false);
 
   useEffect(() => {
     if (company) {
@@ -338,29 +354,66 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <div className="space-y-1.5">
         <Label htmlFor="contacts">Contacts Associated</Label>
-        <Select
-          value=""
-          onValueChange={(value) => {
-            const contactId = parseInt(value);
-            if (!formData.contacts_associated?.includes(contactId)) {
-              setFormData({
-                ...formData,
-                contacts_associated: [...(formData.contacts_associated || []), contactId],
-              });
-            }
-          }}
-        >
-          <SelectTrigger id="contacts" className="w-full">
-            <SelectValue placeholder="Select contacts" />
-          </SelectTrigger>
-          <SelectContent>
-            {contacts.map((contact) => (
-              <SelectItem key={contact.id} value={contact.id.toString()}>
-                {contact.first_name} {contact.last_name || ""}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Popover open={contactsOpen} onOpenChange={setContactsOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              id="contacts"
+              type="button"
+              variant="outline"
+              role="combobox"
+              aria-expanded={contactsOpen}
+              className="w-full justify-between font-normal text-left"
+            >
+              {formData.contacts_associated && formData.contacts_associated.length > 0
+                ? `${formData.contacts_associated.length} contact${formData.contacts_associated.length === 1 ? "" : "s"} selected`
+                : "Select contacts"}
+              <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search contacts..." />
+              <CommandList>
+                <CommandEmpty>No contact found.</CommandEmpty>
+                <CommandGroup>
+                  {contacts.map((contact) => {
+                    const name = [contact.first_name, contact.last_name]
+                      .filter(Boolean)
+                      .join(" ");
+                    const isSelected = Boolean(
+                      formData.contacts_associated?.includes(contact.id),
+                    );
+                    return (
+                      <CommandItem
+                        key={contact.id}
+                        value={name || String(contact.id)}
+                        onSelect={() => {
+                          setFormData((prev) => {
+                            const current = prev.contacts_associated || [];
+                            const next = current.includes(contact.id)
+                              ? current.filter((id) => id !== contact.id)
+                              : [...current, contact.id];
+                            return { ...prev, contacts_associated: next };
+                          });
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4 shrink-0",
+                            isSelected ? "opacity-100" : "opacity-0",
+                          )}
+                        />
+                        <span className="truncate">
+                          {name || `Contact #${contact.id}`}
+                        </span>
+                      </CommandItem>
+                    );
+                  })}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
         {formData.contacts_associated && formData.contacts_associated.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
             {formData.contacts_associated.map((contactId) => {
@@ -396,29 +449,61 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
 
       <div className="space-y-1.5">
         <Label htmlFor="deals">Deals Associated</Label>
-        <Select
-          value=""
-          onValueChange={(value) => {
-            const dealId = parseInt(value);
-            if (!formData.deals_associated?.includes(dealId)) {
-              setFormData({
-                ...formData,
-                deals_associated: [...(formData.deals_associated || []), dealId],
-              });
-            }
-          }}
-        >
-          <SelectTrigger id="deals" className="w-full">
-            <SelectValue placeholder="Select deals" />
-          </SelectTrigger>
-          <SelectContent>
-            {deals.map((deal) => (
-              <SelectItem key={deal.id} value={deal.id.toString()}>
-                {deal.title}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Popover open={dealsOpen} onOpenChange={setDealsOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              id="deals"
+              type="button"
+              variant="outline"
+              role="combobox"
+              aria-expanded={dealsOpen}
+              className="w-full justify-between font-normal text-left"
+            >
+              {formData.deals_associated && formData.deals_associated.length > 0
+                ? `${formData.deals_associated.length} deal${formData.deals_associated.length === 1 ? "" : "s"} selected`
+                : "Select deals"}
+              <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search deals..." />
+              <CommandList>
+                <CommandEmpty>No deal found.</CommandEmpty>
+                <CommandGroup>
+                  {deals.map((deal) => {
+                    const isSelected = Boolean(
+                      formData.deals_associated?.includes(deal.id),
+                    );
+                    return (
+                      <CommandItem
+                        key={deal.id}
+                        value={deal.title || String(deal.id)}
+                        onSelect={() => {
+                          setFormData((prev) => {
+                            const current = prev.deals_associated || [];
+                            const next = current.includes(deal.id)
+                              ? current.filter((id) => id !== deal.id)
+                              : [...current, deal.id];
+                            return { ...prev, deals_associated: next };
+                          });
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4 shrink-0",
+                            isSelected ? "opacity-100" : "opacity-0",
+                          )}
+                        />
+                        <span className="truncate">{deal.title}</span>
+                      </CommandItem>
+                    );
+                  })}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
         {formData.deals_associated && formData.deals_associated.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
             {formData.deals_associated.map((dealId) => {

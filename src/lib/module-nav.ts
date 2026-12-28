@@ -75,7 +75,7 @@ export const MAIN_MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "customers",
-    label: "Sales",
+    label: "Growth",
     icon: TrendingUp,
     href: "/sales/dashboard",
     mobilePriority: 2,
@@ -451,7 +451,7 @@ export const MODULE_SWITCHER_ITEMS: ModuleSwitcherItem[] = [
   {
     key: "sales",
     menuId: "sales",
-    label: "Sales",
+    label: "Growth",
     icon: TrendingUp,
     href: "/sales/dashboard",
   },
@@ -538,7 +538,7 @@ export const MODULE_LABELS: Record<ModuleKey, string> = {
   portal: "Client Portal",
   projects: "Projects",
   products: "Products",
-  sales: "Sales",
+  sales: "Growth",
   accounts: "Accounts",
   hr: "Human Resources",
   workspace: "Workspace",
