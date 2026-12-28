@@ -920,44 +920,6 @@ export function AccountsDashboard() {
             money={money}
           />
 
-          <section
-            aria-label="Accounts metrics"
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          >
-            <MetricCard
-              title="Revenue"
-              value={formatMoney(dashboard?.revenue ?? 0)}
-              description={`Invoiced · ${periodLabel.toLowerCase()}`}
-              icon={TrendingUp}
-              loading={loading}
-            />
-            <MetricCard
-              title="Net income"
-              value={formatMoney(dashboard?.net_income ?? 0)}
-              description="Revenue minus expenses"
-              icon={Receipt}
-              loading={loading}
-            />
-            <MetricCard
-              title="Cash collected"
-              value={formatMoney(dashboard?.cash_collected ?? 0)}
-              description={
-                dashboard?.tds_deducted
-                  ? `Customer payments received; TDS ${formatMoney(dashboard.tds_deducted)} not included`
-                  : "Customer payments received"
-              }
-              icon={Banknote}
-              loading={loading}
-            />
-            <MetricCard
-              title="Outstanding receivables"
-              value={formatMoney(dashboard?.outstanding_receivables ?? 0)}
-              description="Unpaid invoice balances"
-              icon={Wallet}
-              loading={loading}
-            />
-          </section>
-
           <Tabs defaultValue="profit-loss" className="space-y-4">
             <TabsList>
               <TabsTrigger value="profit-loss">
