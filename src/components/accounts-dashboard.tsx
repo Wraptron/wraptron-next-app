@@ -990,6 +990,8 @@ export function AccountsDashboard() {
               />
             </TabsContent>
           </Tabs>
-        </div>
-      );
+        </>
+      )}
+    </div>
+  );
 }
