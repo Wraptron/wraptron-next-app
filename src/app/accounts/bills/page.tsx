@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
+import { usePermission } from "@/hooks/use-permission";
 import { billsApi, type Bill } from "@/lib/api";
 import {
   CollectionView,
@@ -178,6 +179,12 @@ function dueBadge(bill: Bill) {
   return <Badge variant="secondary">Upcoming</Badge>;
 }
 
+/** Drafts and bills from before the vendor master can be deleted; open and void bills can't. */
+function isDeletable(bill: Bill): boolean {
+  const state = bill.lock_state ?? (bill.tax_calc_version == null ? "legacy" : "draft");
+  return state === "draft" || state === "legacy";
+}
+
 function billToCollectionItem(bill: Bill): CollectionItem {
   return {
     id: bill.id,
@@ -190,7 +197,7 @@ function billToCollectionItem(bill: Bill): CollectionItem {
 function buildBillColumns(
   bills: Bill[],
   onView: (bill: Bill) => void,
-  onDelete: (bill: Bill) => void,
+  onDelete: ((bill: Bill) => void) | null,
 ): CollectionColumn[] {
   const byId = new Map(bills.map((bill) => [bill.id, bill]));
 
@@ -215,6 +222,12 @@ function buildBillColumns(
       headerClassName: "w-[220px]",
       sortValue: (item) => byId.get(Number(item.id))?.vendor_name ?? "",
       cell: (item) => byId.get(Number(item.id))?.vendor_name ?? "—",
+    },
+    {
+      id: "vendor_bill_number",
+      header: "Vendor bill #",
+      sortValue: (item) => byId.get(Number(item.id))?.vendor_bill_number ?? "",
+      cell: (item) => byId.get(Number(item.id))?.vendor_bill_number || "—",
     },
     {
       id: "bill_date",
@@ -283,15 +296,17 @@ function buildBillColumns(
             >
               <Eye className="h-4 w-4" />
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-destructive hover:text-destructive"
-              onClick={() => onDelete(bill)}
-              aria-label={`Delete ${bill.bill_number}`}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
+            {onDelete && isDeletable(bill) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => onDelete(bill)}
+                aria-label={`Delete ${bill.bill_number}`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         );
       },
@@ -306,7 +321,7 @@ function BillCard({
 }: {
   bill: Bill;
   onView: () => void;
-  onDelete: () => void;
+  onDelete: (() => void) | null;
 }) {
   return (
     <Card className="transition-shadow hover:shadow-md">
@@ -343,14 +358,17 @@ function BillCard({
             <Eye className="mr-1 h-4 w-4" />
             View
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive hover:text-destructive"
-            onClick={onDelete}
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          {onDelete && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              onClick={onDelete}
+              aria-label={`Delete ${bill.bill_number}`}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -359,6 +377,8 @@ function BillCard({
 
 export default function AccountsBillsPage() {
   const router = useRouter();
+  const can = usePermission();
+  const canDelete = can("bills.delete");
   const { setTitle } = usePageTitle();
   const [viewMode, setViewMode] = useCollectionViewMode(
     "accounts_bills_view_mode",
@@ -433,8 +453,8 @@ export default function AccountsBillsPage() {
   };
 
   const billTableColumns = useMemo(
-    () => buildBillColumns(bills, openView, openDelete),
-    [bills, openView],
+    () => buildBillColumns(bills, openView, canDelete ? openDelete : null),
+    [bills, openView, canDelete],
   );
 
   const listDescription = loading
@@ -520,7 +540,7 @@ export default function AccountsBillsPage() {
             key={bill.id}
             bill={bill}
             onView={() => openView(bill)}
-            onDelete={() => openDelete(bill)}
+            onDelete={canDelete && isDeletable(bill) ? () => openDelete(bill) : null}
           />
         ))}
       </div>
@@ -540,11 +560,13 @@ export default function AccountsBillsPage() {
         <CollectionPageToolbar
           viewMode={viewMode}
           onViewModeChange={setViewMode}
-          newAction={{
-            label: "New bill",
-            href: "/accounts/bills/new",
-            ariaLabel: "Create new expense bill",
-          }}
+          newAction={can("bills.create")
+            ? {
+              label: "New bill",
+              href: "/accounts/bills/new",
+              ariaLabel: "Create new expense bill",
+            }
+            : undefined}
           className="w-full lg:w-auto"
         >
           <Button
@@ -565,7 +587,7 @@ export default function AccountsBillsPage() {
         definitions={collectionFilters.definitions}
         search={collectionFilters.search}
         onSearchChange={collectionFilters.setSearch}
-        searchPlaceholder="Search bill # or vendor…"
+        searchPlaceholder="Search bill #, vendor or vendor bill #…"
         facets={collectionFilters.facets}
         onFacetChange={collectionFilters.setFacetValues}
         numbers={collectionFilters.numbers}
@@ -623,7 +645,7 @@ export default function AccountsBillsPage() {
             <DialogTitle>Delete bill</DialogTitle>
             <DialogDescription>
               Are you sure you want to delete {selected?.bill_number}? This
-              removes the local copy only; the bill remains in Zoho Books.
+              cannot be undone. Bills imported from Zoho Books stay in Zoho.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

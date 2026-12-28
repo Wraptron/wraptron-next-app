@@ -60,6 +60,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
   const [formData, setFormData] = useState<CreateCompanyInput>({
     name: contactNameForForm(company),
     company_name: company?.company_name || "",
+    email: company?.email || "",
     phone: company?.phone || "",
     website: company?.website || "",
     industry: company?.industry || "",
@@ -76,6 +77,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
       setFormData({
         name: contactNameForForm(company),
         company_name: company.company_name || "",
+        email: company.email || "",
         phone: company.phone || "",
         website: company.website || "",
         industry: company.industry || "",
@@ -89,6 +91,13 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
   }, [company]);
 
   const treatment = (formData.gst_treatment ?? null) as GstTreatment | null;
+
+  // Same order the backend uses when the company has no email.
+  const fallbackContact = contacts
+    .filter(
+      (c) => formData.contacts_associated?.includes(c.id) && c.email?.trim(),
+    )
+    .sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.id - b.id)[0];
 
   const setGst = (patch: Partial<CreateCompanyInput>) => {
     setFormData((prev) => {
@@ -144,6 +153,7 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
       const dataToSend: CreateCompanyInput = {
         name: contactName || companyName || "Company",
         company_name: companyName || undefined,
+        email: (formData.email ?? "").trim(),
         phone: formData.phone || undefined,
         website: formData.website || undefined,
         industry: formData.industry || undefined,
@@ -209,6 +219,23 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
+          <Label htmlFor="company_email">Email</Label>
+          <Input
+            id="company_email"
+            type="email"
+            value={formData.email || ""}
+            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            placeholder="billing@example.com"
+          />
+          <p className="text-xs text-muted-foreground">
+            {(formData.email ?? "").trim()
+              ? "Quotes and invoices are emailed here."
+              : fallbackContact
+                ? `Left blank, so quotes and invoices go to ${fallbackContact.email} (${[fallbackContact.first_name, fallbackContact.last_name].filter(Boolean).join(" ")}).`
+                : "Left blank, so quotes and invoices go to an associated contact's email."}
+          </p>
+        </div>
+        <div className="space-y-1.5">
           <Label htmlFor="phone">Phone</Label>
           <Input
             id="phone"
@@ -217,6 +244,9 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
             onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
           />
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="website">Website</Label>
           <Input
@@ -227,9 +257,6 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
             placeholder="https://example.com"
           />
         </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="industry">Industry</Label>
           <Select
@@ -248,6 +275,9 @@ export function CompanyForm({ company, onSuccess, onCancel }: CompanyFormProps) 
             </SelectContent>
           </Select>
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="company_size">Company Size</Label>
           <Select

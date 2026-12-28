@@ -95,7 +95,7 @@ const DEFAULT_QUICK_LINKS: DashboardQuickLink[] = [
     icon: CreditCard,
   },
   {
-    href: "/invoices",
+    href: "/accounts/invoices",
     title: "Invoices",
     description: "Billing and invoices",
     icon: Receipt,

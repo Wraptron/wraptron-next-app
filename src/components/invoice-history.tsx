@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { invoicesApi, type InvoiceEvent, type InvoiceEventType } from "@/lib/api";
+import { formatMoney, paymentLabel } from "@/lib/payment-format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { History, Loader2 } from "lucide-react";
 
@@ -13,6 +14,8 @@ const EVENT_LABELS: Record<InvoiceEventType, string> = {
   voided: "Voided",
   draft_deleted: "Draft deleted",
   deleted: "Deleted",
+  payment_recorded: "Payment recorded",
+  payment_voided: "Payment voided",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -35,6 +38,7 @@ const FIELD_LABELS: Record<string, string> = {
   round_off: "Round off",
   total: "Total",
   items: "Line items",
+  company_id: "Company",
 };
 
 function formatWhen(value: string): string {
@@ -69,6 +73,17 @@ function describe(event: InvoiceEvent): string | null {
       return typeof d.reason === "string" ? `Reason: ${d.reason}` : null;
     case "converted_from_quote":
       return typeof d.quote_number === "string" ? `From quote ${d.quote_number}` : null;
+    case "payment_recorded":
+    case "payment_voided": {
+      const parts = [`${paymentLabel(Number(d.payment_id))}: ${formatMoney(d.applied_amount as string)} applied`];
+      if (event.event_type === "payment_recorded" && d.tds_amount != null) {
+        parts.push(`payment TDS ${formatMoney(d.tds_amount as string)}`);
+      }
+      if (event.event_type === "payment_voided" && typeof d.reason === "string") {
+        parts.push(`reason: ${d.reason}`);
+      }
+      return parts.join("; ");
+    }
     default:
       return null;
   }

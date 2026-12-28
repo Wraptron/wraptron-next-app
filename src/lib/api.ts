@@ -1,4 +1,5 @@
 import type { GstTreatment } from "./gst";
+export { invoiceLockState, type InvoiceLockState } from "./invoice-actions";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -3441,22 +3442,6 @@ export interface InvoiceItem {
 
 export type InvoiceStatus = "draft" | "sent" | "void";
 
-/**
- * How an invoice may be changed. Zoho imports keep their own rules; sent
- * Wraptron invoices are read-only and can only be voided. No status is a draft.
- */
-export type InvoiceLockState = "zoho" | "draft" | "sent" | "void";
-
-export function invoiceLockState(
-  invoice: Pick<Invoice, "imported_from_zoho" | "status">,
-): InvoiceLockState {
-  if (invoice.imported_from_zoho === true) return "zoho";
-  const status = String(invoice.status ?? "").trim().toLowerCase();
-  if (!status || status === "draft") return "draft";
-  if (status === "void") return "void";
-  return "sent";
-}
-
 export type InvoiceEventType =
   | "created"
   | "converted_from_quote"
@@ -3464,7 +3449,9 @@ export type InvoiceEventType =
   | "sent"
   | "voided"
   | "draft_deleted"
-  | "deleted";
+  | "deleted"
+  | "payment_recorded"
+  | "payment_voided";
 
 export interface InvoiceEvent {
   id: number;
@@ -3508,9 +3495,13 @@ export interface Invoice {
   /** Seller state the tax was calculated with. */
   seller_state_code?: string | null;
   imported_from_zoho?: boolean;
+  /** Company the invoice is for; null on Zoho imports and unlinked invoices. */
+  company_id?: number | null;
   terms_and_conditions: string;
   authorized_signature: string;
   quote_id?: number | null;
+  quote_number?: string | null;
+  has_live_payments?: boolean;
   project_id?: number | null;
   project_name?: string | null;
   voided_at?: string | null;
@@ -3533,6 +3524,11 @@ export interface CreateInvoiceInput {
   invoice_date?: string;
   due_date?: string;
   project_id?: number | null;
+  /**
+   * Omit to keep the stored link (a changed customer name clears it);
+   * null clears it. Ignored on Zoho imports.
+   */
+  company_id?: number | null;
   terms_and_conditions?: string;
   authorized_signature?: string;
   /** Omit to keep the stored value; null or "" clears it. */
@@ -3594,6 +3590,8 @@ export interface AccountsDashboardData {
   expenses: number;
   net_income: number;
   cash_collected: number;
+  /** TDS on payments in the period; not part of cash_collected. */
+  tds_deducted?: number;
   outstanding_receivables: number;
   invoice_count: number;
   /** Same elapsed span one period earlier; dates are YYYY-MM-DD, inclusive. */
@@ -3988,6 +3986,208 @@ export const invoicesApi = {
   delete: async (id: number): Promise<void> => {
     return fetchApi<void>(`/api/invoices/${id}`, { method: "DELETE" });
   },
+  getPayments: async (id: number): Promise<InvoicePaymentsResponse> => {
+    return fetchApi<InvoicePaymentsResponse>(`/api/invoices/${id}/payments`);
+  },
+};
+
+// ============================================================================
+// Payments Received
+// ============================================================================
+
+export const PAYMENT_METHODS = [
+  { value: "bank_transfer", label: "Bank transfer" },
+  { value: "upi", label: "UPI" },
+  { value: "cheque", label: "Cheque" },
+  { value: "cash", label: "Cash" },
+  { value: "other", label: "Other" },
+] as const;
+
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number]["value"];
+
+/** How the invoice was tied to the payment's customer. */
+export type PaymentMatchBasis = "company" | "name" | "name_confirmed";
+
+/** Money comes back from the API as decimal strings. */
+type Money = string | number;
+
+export interface PaymentAllocation {
+  id: number;
+  invoice_id: number;
+  amount: Money;
+  match_basis: PaymentMatchBasis;
+  invoice_number: string;
+  invoice_date: string | null;
+  due_date: string | null;
+  invoice_total: Money;
+  invoice_balance_due: Money | null;
+  invoice_status: string | null;
+  invoice_company_id: number | null;
+}
+
+export interface Payment {
+  id: number;
+  company_id: number | null;
+  customer_name: string;
+  payment_date: string;
+  amount: Money;
+  tds_amount: Money | null;
+  /** amount + TDS: what the invoices are settled by. */
+  settled_amount: Money;
+  method: PaymentMethod;
+  reference_number: string | null;
+  notes: string | null;
+  created_by: number | null;
+  created_by_name: string | null;
+  created_at: string;
+  voided_at: string | null;
+  voided_by: number | null;
+  voided_by_name: string | null;
+  void_reason: string | null;
+  allocations: PaymentAllocation[];
+}
+
+export interface PaymentListItem extends Omit<Payment, "allocations"> {
+  allocations: Array<{ invoice_id: number; invoice_number: string; amount: Money }>;
+}
+
+export interface PaymentsResponse {
+  data: PaymentListItem[];
+  total: number;
+  /** Live payments matching the filters. */
+  amount_total: Money;
+  tds_total: Money;
+  limit: number;
+  offset: number;
+}
+
+export interface PaymentsListParams {
+  from?: string;
+  to?: string;
+  company_id?: number;
+  customer?: string;
+  method?: PaymentMethod;
+  status?: "all" | "live" | "void";
+  limit?: number;
+  offset?: number;
+}
+
+export interface OpenInvoice {
+  id: number;
+  invoice_number: string;
+  customer_name: string;
+  invoice_date: string | null;
+  due_date: string | null;
+  status: string | null;
+  company_id: number | null;
+  total: string;
+  settled: string;
+  balance: string;
+  overdue: boolean;
+  eligible: boolean;
+  /** Why the invoice can't take a payment, when eligible is false. */
+  reason: string | null;
+  /** Unlinked invoice whose name is shared by several companies. */
+  needs_confirmation: boolean;
+  match_basis: PaymentMatchBasis | null;
+}
+
+export type OpenInvoicesResponse =
+  | {
+      needs_company: true;
+      companies: Array<{ company_id: number; name: string; display_name: string }>;
+      invoices: [];
+    }
+  | {
+      needs_company: false;
+      company: { company_id: number; name: string } | null;
+      invoices: OpenInvoice[];
+    };
+
+export interface CreatePaymentInput {
+  company_id?: number | null;
+  customer_name?: string;
+  payment_date: string;
+  amount: string;
+  tds_deducted: boolean;
+  tds_amount?: string | null;
+  method: PaymentMethod;
+  reference_number?: string;
+  notes?: string;
+  allocations: Array<{ invoice_id: number; amount: string; confirm_customer?: boolean }>;
+}
+
+export type PaymentEventType = "recorded" | "voided";
+
+export interface PaymentEvent {
+  id: number;
+  payment_id: number;
+  event_type: PaymentEventType;
+  actor_user_id: number | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  occurred_at: string;
+  details: Record<string, unknown>;
+}
+
+export interface InvoicePaymentRow {
+  allocation_id: number;
+  applied_amount: Money;
+  match_basis: PaymentMatchBasis;
+  payment_id: number;
+  payment_date: string;
+  payment_amount: Money;
+  tds_amount: Money | null;
+  method: PaymentMethod;
+  reference_number: string | null;
+  customer_name: string;
+  voided_at: string | null;
+  void_reason: string | null;
+  /** Invoices the payment was split across. */
+  invoice_count: number;
+}
+
+export interface InvoicePaymentsResponse {
+  summary: { total: string; settled: string; balance: string; has_live_payments: boolean };
+  data: InvoicePaymentRow[];
+}
+
+export const paymentsApi = {
+  getAll: async (params: PaymentsListParams = {}): Promise<PaymentsResponse> => {
+    const searchParams = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== "") searchParams.set(key, String(value));
+    }
+    const query = searchParams.toString();
+    return fetchApi<PaymentsResponse>(`/api/payments${query ? `?${query}` : ""}`);
+  },
+  getById: async (id: number): Promise<Payment> => {
+    return fetchApi<Payment>(`/api/payments/${id}`);
+  },
+  getEvents: async (id: number): Promise<{ data: PaymentEvent[] }> => {
+    return fetchApi<{ data: PaymentEvent[] }>(`/api/payments/${id}/events`);
+  },
+  openInvoices: async (
+    customer: { company_id: number } | { customer_name: string },
+  ): Promise<OpenInvoicesResponse> => {
+    const searchParams = new URLSearchParams();
+    if ("company_id" in customer) searchParams.set("company_id", String(customer.company_id));
+    else searchParams.set("customer_name", customer.customer_name);
+    return fetchApi<OpenInvoicesResponse>(`/api/payments/open-invoices?${searchParams}`);
+  },
+  create: async (data: CreatePaymentInput, idempotencyKey: string): Promise<Payment> => {
+    return fetchApi<Payment>("/api/payments", {
+      method: "POST",
+      body: JSON.stringify(data),
+      headers: { "Idempotency-Key": idempotencyKey },
+    });
+  },
+  void: async (id: number, reason: string): Promise<Payment> => {
+    return fetchApi<Payment>(`/api/payments/${id}/void`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
 };
 
 export interface BillItem {
@@ -4001,19 +4201,95 @@ export interface BillItem {
   gst_rate?: number;
   cgst_amount?: number;
   sgst_amount?: number;
+  igst_amount?: number | null;
+  /** Null on bills from before the vendor master (Zoho imports and older bills). */
+  itc_eligible?: boolean | null;
   line_total?: number;
 }
+
+/**
+ * legacy: Zoho imports and bills from before the vendor master; keep their old behaviour.
+ * draft: editable and deletable. open: locked, can only be voided. void: final.
+ */
+export type BillLockState = "legacy" | "draft" | "open" | "void";
+
+export interface BillAttachment {
+  id: number;
+  file_name: string;
+  content_type: string;
+  byte_size: number;
+  created_at: string;
+  uploaded_by_name: string | null;
+}
+
+export type BillEventType =
+  | "created"
+  | "edited"
+  | "opened"
+  | "voided"
+  | "draft_deleted"
+  | "deleted"
+  | "attachment_added"
+  | "attachment_removed";
+
+export interface BillEvent {
+  id: number;
+  bill_id: number;
+  bill_number: string | null;
+  event_type: BillEventType;
+  actor_user_id: number | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  occurred_at: string;
+  details: Record<string, unknown>;
+}
+
+export type BillExpenseType = "goods" | "services";
+
+export const PAID_THROUGH_OPTIONS = [
+  { value: "cash", label: "Cash" },
+  { value: "petty_cash", label: "Petty cash" },
+  { value: "bank_transfer", label: "Bank account / Transfer" },
+  { value: "upi", label: "UPI" },
+  { value: "credit_card", label: "Credit card" },
+  { value: "debit_card", label: "Debit card" },
+  { value: "cheque", label: "Cheque" },
+  { value: "undeposited_funds", label: "Undeposited funds" },
+] as const;
+
+export const EXPENSE_ACCOUNT_OPTIONS = [
+  { value: "rent", label: "Rent Expense" },
+  { value: "electricity", label: "Electricity / Power" },
+  { value: "internet_telecom", label: "Internet & Telecom" },
+  { value: "software_subscriptions", label: "Software Subscriptions" },
+  { value: "office_supplies", label: "Office Supplies" },
+  { value: "office_maintenance", label: "Office Maintenance" },
+  { value: "travel", label: "Travel Expense" },
+  { value: "meals_entertainment", label: "Meals & Entertainment" },
+  { value: "marketing", label: "Advertising & Marketing" },
+  { value: "professional_fees", label: "Professional / Legal Fees" },
+  { value: "salaries_wages", label: "Salaries & Wages" },
+  { value: "insurance", label: "Insurance" },
+  { value: "bank_charges", label: "Bank Fees & Charges" },
+  { value: "repairs_maintenance", label: "Repairs & Maintenance" },
+  { value: "other_expense", label: "Other Expenses" },
+] as const;
 
 export interface Bill {
   id: number;
   /** Creator; null once that user has been deleted. */
   user_id: number | null;
   bill_number: string;
+  vendor_id?: number | null;
+  vendor_bill_number?: string | null;
   vendor_name: string;
   vendor_address: string;
   vendor_gst: string;
+  vendor_state_code?: string | null;
+  gst_treatment?: GstTreatment | null;
   payment_terms: string;
   place_of_supply: string;
+  place_of_supply_code?: string | null;
   bill_date: string;
   due_date?: string;
   status?: string | null;
@@ -4021,30 +4297,99 @@ export interface Bill {
   subtotal: number;
   cgst_total: number;
   sgst_total: number;
+  /** Null on legacy bills, and on drafts whose tax isn't calculated yet. */
+  igst_total?: number | null;
+  round_off?: number | null;
   total: number;
+  reverse_charge?: boolean | null;
+  expense_type?: BillExpenseType | null;
+  paid_through?: string | null;
+  expense_account?: string | null;
+  tax_calc_version?: number | null;
+  voided_at?: string | null;
+  void_reason?: string | null;
   zoho_bill_id?: string | null;
   created_at: string;
   updated_at: string;
+  lock_state?: BillLockState;
+  /** Why tax isn't calculated yet; only returned by create and update. */
+  tax_pending?: string | null;
   items?: BillItem[];
+  attachments?: BillAttachment[];
 }
 
 export interface CreateBillInput {
-  vendor_name: string;
-  vendor_address: string;
-  vendor_gst: string;
-  payment_terms?: string;
-  place_of_supply?: string;
+  vendor_id?: number | null;
+  vendor_bill_number?: string | null;
   bill_date?: string;
-  due_date?: string;
-  zoho_vendor_id?: string;
+  due_date?: string | null;
+  place_of_supply_code?: string | null;
+  reverse_charge?: boolean;
+  expense_type?: BillExpenseType | null;
+  paid_through?: string | null;
+  expense_account?: string | null;
+  round_off?: number | string | null;
   items: Array<{
     item_description: string;
     hsn: string;
-    quantity: number;
-    rate: number;
-    gst_rate: number;
+    quantity: number | string;
+    rate: number | string;
+    gst_rate: number | string;
+    itc_eligible?: boolean;
   }>;
 }
+
+export interface Vendor {
+  id: number;
+  name: string;
+  gst_treatment: GstTreatment;
+  gstin: string | null;
+  state_code: string | null;
+  contact_person: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  payment_terms_days: number | null;
+  is_active: boolean;
+  bill_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VendorInput {
+  name: string;
+  gst_treatment: GstTreatment;
+  gstin?: string | null;
+  state_code?: string | null;
+  contact_person?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  payment_terms_days?: number | null;
+  is_active?: boolean;
+}
+
+export const vendorsApi = {
+  getAll: async (params?: { search?: string; include_inactive?: boolean }): Promise<{ data: Vendor[] }> => {
+    const searchParams = new URLSearchParams();
+    if (params?.search) searchParams.set("search", params.search);
+    if (params?.include_inactive) searchParams.set("include_inactive", "true");
+    const query = searchParams.toString();
+    return fetchApi<{ data: Vendor[] }>(`/api/vendors${query ? `?${query}` : ""}`);
+  },
+  getById: async (id: number): Promise<Vendor> => {
+    return fetchApi<Vendor>(`/api/vendors/${id}`);
+  },
+  create: async (data: VendorInput): Promise<Vendor> => {
+    return fetchApi<Vendor>("/api/vendors", { method: "POST", body: JSON.stringify(data) });
+  },
+  update: async (id: number, data: VendorInput): Promise<Vendor> => {
+    return fetchApi<Vendor>(`/api/vendors/${id}`, { method: "PUT", body: JSON.stringify(data) });
+  },
+  delete: async (id: number): Promise<void> => {
+    return fetchApi<void>(`/api/vendors/${id}`, { method: "DELETE" });
+  },
+};
 
 export interface BillZohoSyncResult {
   synced: boolean;
@@ -4075,11 +4420,55 @@ export const billsApi = {
   getById: async (id: number): Promise<Bill> => {
     return fetchApi<Bill>(`/api/bills/${id}`);
   },
-  create: async (data: CreateBillInput): Promise<CreateBillResponse> => {
-    return fetchApi<CreateBillResponse>("/api/bills", {
+  create: async (data: CreateBillInput, idempotencyKey?: string): Promise<Bill> => {
+    return fetchApi<Bill>("/api/bills", {
       method: "POST",
       body: JSON.stringify(data),
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
+  },
+  update: async (id: number, data: CreateBillInput): Promise<Bill> => {
+    return fetchApi<Bill>(`/api/bills/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+  open: async (id: number): Promise<Bill> => {
+    return fetchApi<Bill>(`/api/bills/${id}/open`, { method: "POST" });
+  },
+  void: async (id: number, reason: string): Promise<Bill> => {
+    return fetchApi<Bill>(`/api/bills/${id}/void`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+  getEvents: async (id: number): Promise<{ data: BillEvent[] }> => {
+    return fetchApi<{ data: BillEvent[] }>(`/api/bills/${id}/events`);
+  },
+  addAttachment: async (
+    id: number,
+    data: { file_name: string; content_type: string; data_base64: string },
+  ): Promise<BillAttachment> => {
+    return fetchApi<BillAttachment>(`/api/bills/${id}/attachments`, {
+      method: "POST",
+      body: JSON.stringify(data),
+      timeoutMs: 120000,
+    });
+  },
+  downloadAttachment: async (id: number, attachmentId: number): Promise<Blob> => {
+    const token = getAuthToken();
+    const activeOrgId = getActiveOrgId();
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (activeOrgId != null) headers["X-Organization-Id"] = String(activeOrgId);
+    const res = await fetch(`${API_BASE_URL}/api/bills/${id}/attachments/${attachmentId}`, { headers });
+    if (!res.ok) {
+      throw new ApiError("Failed to download the file", res.status);
+    }
+    return res.blob();
+  },
+  deleteAttachment: async (id: number, attachmentId: number): Promise<void> => {
+    return fetchApi<void>(`/api/bills/${id}/attachments/${attachmentId}`, { method: "DELETE" });
   },
   pushToZoho: async (id: number): Promise<CreateBillResponse> => {
     return fetchApi<CreateBillResponse>(`/api/bills/${id}/push-zoho`, {
