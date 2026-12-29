@@ -1,6 +1,13 @@
 export const LOST_REASON_MIN = 3;
 export const LOST_REASON_MAX = 500;
 
+const WON_STAGES = new Set([
+  "won",
+  "closed-won",
+  "won-closed",
+  "closed_won",
+]);
+
 const LOST_STAGES = new Set(["lost", "closed-lost", "closed_lost"]);
 
 /** Normalize stage names for comparison (e.g. "Closed - Lost" → "closed-lost"). */
@@ -13,6 +20,18 @@ export function normalizeDealStage(stage: string): string {
     .replace(/^-|-$/g, "");
 }
 
+export function isWonDealStage(stage: string | null | undefined): boolean {
+  if (!stage) return false;
+  return WON_STAGES.has(normalizeDealStage(stage));
+}
+
+export function isWonDealState(
+  stage: string | null | undefined,
+  status: string | null | undefined,
+): boolean {
+  return isWonDealStage(stage) || status?.trim().toLowerCase() === "won";
+}
+
 export function isLostDealStage(stage: string | null | undefined): boolean {
   if (!stage) return false;
   return LOST_STAGES.has(normalizeDealStage(stage));
@@ -23,6 +42,32 @@ export function isLostDealState(
   status: string | null | undefined,
 ): boolean {
   return isLostDealStage(stage) || status?.trim().toLowerCase() === "lost";
+}
+
+export function isClosedDealState(
+  stage: string | null | undefined,
+  status: string | null | undefined,
+): boolean {
+  return isWonDealState(stage, status) || isLostDealState(stage, status);
+}
+
+/** Returns the next non-lost stage in Settings order, or null if at the end. */
+export function getNextDealStage(
+  stageNames: string[],
+  currentStage: string | null | undefined,
+): string | null {
+  const forwardStages = stageNames.filter((name) => !isLostDealStage(name));
+  const target = (currentStage || "").trim().toLowerCase();
+  const idx = forwardStages.findIndex(
+    (stage) => stage.trim().toLowerCase() === target,
+  );
+  if (idx === -1) return forwardStages[0] ?? null;
+  return forwardStages[idx + 1] ?? null;
+}
+
+/** Returns the configured lost stage name from Settings, or a default fallback. */
+export function getLostStageName(stageNames: string[]): string {
+  return stageNames.find((stage) => isLostDealStage(stage)) || "Closed - Lost";
 }
 
 export interface LostReasonValidationResult {
