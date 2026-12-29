@@ -18,6 +18,7 @@ import {
   Globe,
   Grid3x3,
   Hash,
+  LifeBuoy,
   Monitor,
   Receipt,
   Settings,
@@ -220,6 +221,12 @@ export const PROJECTS_MENU_ITEMS: MenuItem[] = [
     label: "Projects",
     icon: Box,
     href: "/projects",
+  },
+  {
+    id: "projects-support",
+    label: "Support",
+    icon: LifeBuoy,
+    href: "/projects/support",
   },
   {
     id: "projects-tasks",

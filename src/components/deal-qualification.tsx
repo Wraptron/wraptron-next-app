@@ -6,11 +6,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DealQualificationSheet } from "@/components/deal-qualification-sheet";
+import { DealScopeBadges } from "@/components/deal-scope-badges";
 import { LostReasonDialog } from "@/components/lost-reason-dialog";
 import { QualificationProgressBar } from "@/components/qualification-progress-bar";
 import { useAuth } from "@/contexts/auth-context";
 import { useCurrency } from "@/contexts/currency-context";
 import { useDealOwners } from "@/hooks/use-deal-owners";
+import { useDealScopeOptions } from "@/hooks/use-deal-scope-options";
 import { usePermission } from "@/hooks/use-permission";
 import { useSalesStages } from "@/hooks/use-sales-stages";
 import { dealsApi, getApiErrorMessage, type Deal } from "@/lib/api";
@@ -36,7 +38,7 @@ import {
 
 export interface DealQualificationProps {
   deal: Deal;
-  onRefresh: () => void;
+  onRefresh: (updatedDeal?: Deal) => void;
 }
 
 export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
@@ -48,6 +50,8 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
 
   const needsOwnerLookup = deal.owner_id != null && !deal.owner_name?.trim();
   const { ownerMap } = useDealOwners(needsOwnerLookup);
+  const { error: scopeOptionsError, labelFor: scopeLabelFor } =
+    useDealScopeOptions(true);
 
   const [formOpen, setFormOpen] = useState(false);
   const [movingNext, setMovingNext] = useState(false);
@@ -123,9 +127,9 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
     setMissingFields([]);
     setMovingNext(true);
     try {
-      await dealsApi.update(deal.id, { stage: nextStage });
+      const updated = await dealsApi.update(deal.id, { stage: nextStage });
       setSuccessMessage(`Deal moved to "${nextStage}".`);
-      onRefresh();
+      onRefresh(updated);
     } catch (err) {
       setErrorMessage(
         getApiErrorMessage(err, "Failed to move deal to the next step."),
@@ -140,13 +144,13 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
     setLostDialogError(null);
     setMarkingLost(true);
     try {
-      await dealsApi.update(deal.id, {
+      const updated = await dealsApi.update(deal.id, {
         stage: lostStageName,
         lost_reason: trimmedReason,
       });
       setLostDialogOpen(false);
       setSuccessMessage(`Deal moved to "${lostStageName}".`);
-      onRefresh();
+      onRefresh(updated);
     } catch (err) {
       setLostDialogError(
         getApiErrorMessage(err, "Failed to mark deal as Closed - Lost."),
@@ -288,6 +292,22 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
           </p>
         </div>
 
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-muted-foreground">
+            Scope of work
+          </p>
+          <DealScopeBadges
+            values={deal.scope_of_work}
+            labelFor={scopeLabelFor}
+            emptyLabel="No scope of work selected yet."
+          />
+          {scopeOptionsError && (
+            <p className="text-xs text-muted-foreground">
+              Scope labels could not be loaded ({scopeOptionsError}).
+            </p>
+          )}
+        </div>
+
         {canEdit && !isClosed && (
           <div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-end">
             <Button
@@ -323,11 +343,11 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
         open={formOpen}
         onOpenChange={setFormOpen}
         deal={deal}
-        onSaved={(message) => {
+        onSaved={(message, updatedDeal) => {
           setMissingFields([]);
           setErrorMessage(null);
           if (message) setSuccessMessage(message);
-          onRefresh();
+          onRefresh(updatedDeal);
         }}
       />
 

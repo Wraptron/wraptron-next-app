@@ -19,7 +19,9 @@ import {
 import { DealFormSheet } from "@/components/deal-form-sheet";
 import { DealActivities } from "@/components/deal-activities";
 import { DealQualification } from "@/components/deal-qualification";
+import { DealScopeBadges } from "@/components/deal-scope-badges";
 import { useCurrency } from "@/contexts/currency-context";
+import { useDealScopeOptions } from "@/hooks/use-deal-scope-options";
 import { dealsApi, type Deal } from "@/lib/api";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { ArrowLeft, Edit, Loader2, Trash2 } from "lucide-react";
@@ -44,6 +46,7 @@ export default function DealDetailPage() {
   const params = useParams();
   const { setTitle } = usePageTitle();
   const { formatCurrency } = useCurrency();
+  const { labelFor: scopeLabelFor } = useDealScopeOptions(true);
   const [deal, setDeal] = useState<Deal | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -53,15 +56,38 @@ export default function DealDetailPage() {
 
   const id = typeof params.id === "string" ? parseInt(params.id, 10) : NaN;
 
-  const fetchDeal = () => {
+  const fetchDeal = (opts?: { silent?: boolean }) => {
     if (Number.isNaN(id)) return;
-    setLoading(true);
-    setError(null);
+    const silent = Boolean(opts?.silent);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     dealsApi
       .getById(id)
-      .then(setDeal)
-      .catch(() => setError("Failed to load deal"))
-      .finally(() => setLoading(false));
+      .then((next) => {
+        setDeal(next);
+        setError(null);
+      })
+      .catch(() => {
+        if (!silent) {
+          setError("Failed to load deal");
+        }
+      })
+      .finally(() => {
+        if (!silent) {
+          setLoading(false);
+        }
+      });
+  };
+
+  const handleDealUpdated = (updatedDeal?: Deal) => {
+    if (updatedDeal) {
+      setDeal((prev) => (prev ? { ...prev, ...updatedDeal } : updatedDeal));
+    }
+    // Refresh joined names (owner, decision maker, etc.) in the background
+    // without showing the full-page loader or losing tab/scroll position.
+    fetchDeal({ silent: true });
   };
 
   useEffect(() => {
@@ -86,7 +112,7 @@ export default function DealDetailPage() {
 
   const handleFormSuccess = () => {
     setSheetOpen(false);
-    fetchDeal();
+    fetchDeal({ silent: true });
   };
 
   const handleDelete = async () => {
@@ -279,6 +305,16 @@ export default function DealDetailPage() {
                   </p>
                 </div>
               </div>
+              <div>
+                <p className="text-sm font-medium text-muted-foreground mb-1.5">
+                  Scope of work
+                </p>
+                <DealScopeBadges
+                  values={deal.scope_of_work}
+                  labelFor={scopeLabelFor}
+                  emptyLabel="Not set"
+                />
+              </div>
               {deal.lost_reason && (
                 <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3">
                   <p className="text-xs font-semibold uppercase tracking-wide text-destructive">
@@ -317,7 +353,7 @@ export default function DealDetailPage() {
         </TabsContent>
 
         <TabsContent value="qualification" className="space-y-4">
-          <DealQualification deal={deal} onRefresh={fetchDeal} />
+          <DealQualification deal={deal} onRefresh={handleDealUpdated} />
         </TabsContent>
 
         <TabsContent value="activities" className="space-y-4">

@@ -26,8 +26,10 @@ import { ContactPicker } from "@/components/contact-picker";
 import { QualificationProgressBar } from "@/components/qualification-progress-bar";
 import { useCurrency } from "@/contexts/currency-context";
 import { useDealOwners } from "@/hooks/use-deal-owners";
+import { useDealScopeOptions } from "@/hooks/use-deal-scope-options";
 import { useSalesStages } from "@/hooks/use-sales-stages";
 import {
+  ApiError,
   contactsApi,
   dealsApi,
   getApiErrorMessage,
@@ -52,6 +54,7 @@ interface QualificationFormState {
   decisionMakerId: number | null;
   timeline: string;
   requirement: string;
+  scopeOfWork: string[];
 }
 
 function initialStateFromDeal(
@@ -66,6 +69,9 @@ function initialStateFromDeal(
     decisionMakerId: deal.decision_maker_id ?? null,
     timeline: toDateInputValue(deal.timeline),
     requirement: deal.requirement ?? "",
+    scopeOfWork: Array.isArray(deal.scope_of_work)
+      ? [...deal.scope_of_work]
+      : [],
   };
 }
 
@@ -73,7 +79,7 @@ export interface DealQualificationSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   deal: Deal;
-  onSaved: (message?: string) => void;
+  onSaved: (message?: string, updatedDeal?: Deal) => void;
 }
 
 export function DealQualificationSheet({
@@ -85,6 +91,13 @@ export function DealQualificationSheet({
   const { currency: defaultCurrency } = useCurrency();
   const { stageNames } = useSalesStages(open);
   const { owners } = useDealOwners(open);
+  const {
+    options: scopeOptions,
+    loading: scopeOptionsLoading,
+    error: scopeOptionsError,
+    loaded: scopeOptionsLoaded,
+    reload: reloadScopeOptions,
+  } = useDealScopeOptions(open);
 
   const [form, setForm] = useState<QualificationFormState>(() =>
     initialStateFromDeal(deal, defaultCurrency),
@@ -94,12 +107,14 @@ export function DealQualificationSheet({
   const [movingNext, setMovingNext] = useState(false);
   const [missingFields, setMissingFields] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [scopeFieldError, setScopeFieldError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setForm(initialStateFromDeal(deal, defaultCurrency));
       setMissingFields([]);
       setErrorMessage(null);
+      setScopeFieldError(null);
     }
   }, [open, deal, defaultCurrency]);
 
@@ -150,7 +165,7 @@ export function DealQualificationSheet({
       throw new Error("Budget amount must be a valid non-negative number.");
     }
 
-    return {
+    const basePayload = {
       value: form.budgetUnknown ? null : parsedBudget,
       currency: form.currency || defaultCurrency || "INR",
       budget_unknown: form.budgetUnknown,
@@ -159,6 +174,36 @@ export function DealQualificationSheet({
       timeline: form.timeline.trim() || null,
       requirement: form.requirement.trim() || null,
     };
+
+    // Only send scope_of_work when options loaded cleanly, so a failed options
+    // fetch never clears or alters the deal's existing scope_of_work.
+    if (scopeOptionsLoaded && !scopeOptionsError) {
+      return { ...basePayload, scope_of_work: form.scopeOfWork };
+    }
+    return basePayload;
+  };
+
+  const extractScopeError = (err: unknown): string | null => {
+    if (!(err instanceof ApiError)) return null;
+    const fieldErrors = (
+      err.data as { fieldErrors?: Record<string, unknown> } | undefined
+    )?.fieldErrors;
+    const value = fieldErrors?.scope_of_work;
+    return typeof value === "string" ? value : null;
+  };
+
+  const toggleScopeOption = (value: string, checked: boolean) => {
+    setScopeFieldError(null);
+    setForm((prev) => {
+      if (checked) {
+        if (prev.scopeOfWork.includes(value)) return prev;
+        return { ...prev, scopeOfWork: [...prev.scopeOfWork, value] };
+      }
+      return {
+        ...prev,
+        scopeOfWork: prev.scopeOfWork.filter((item) => item !== value),
+      };
+    });
   };
 
   const clearMissing = (label: string) => {
@@ -167,15 +212,19 @@ export function DealQualificationSheet({
 
   const handleSave = async () => {
     setErrorMessage(null);
+    setScopeFieldError(null);
     setSaving(true);
     try {
       const payload = buildPayload();
-      await dealsApi.update(deal.id, payload);
+      const updated = await dealsApi.update(deal.id, payload);
       onOpenChange(false);
-      onSaved("Qualification details saved.");
+      onSaved("Qualification details saved.", updated);
     } catch (err) {
+      const fieldErr = extractScopeError(err);
+      if (fieldErr) setScopeFieldError(fieldErr);
       setErrorMessage(
-        getApiErrorMessage(err, "Failed to save qualification details."),
+        fieldErr ||
+          getApiErrorMessage(err, "Failed to save qualification details."),
       );
     } finally {
       setSaving(false);
@@ -184,6 +233,7 @@ export function DealQualificationSheet({
 
   const handleSaveAndMoveNext = async () => {
     setErrorMessage(null);
+    setScopeFieldError(null);
     if (evaluation.missingLabels.length > 0) {
       setMissingFields(evaluation.missingLabels);
       return;
@@ -200,12 +250,18 @@ export function DealQualificationSheet({
     setMovingNext(true);
     try {
       const payload = buildPayload();
-      await dealsApi.update(deal.id, { ...payload, stage: nextStage });
+      const updated = await dealsApi.update(deal.id, {
+        ...payload,
+        stage: nextStage,
+      });
       onOpenChange(false);
-      onSaved(`Saved and moved deal to "${nextStage}".`);
+      onSaved(`Saved and moved deal to "${nextStage}".`, updated);
     } catch (err) {
+      const fieldErr = extractScopeError(err);
+      if (fieldErr) setScopeFieldError(fieldErr);
       setErrorMessage(
-        getApiErrorMessage(err, "Failed to move deal to the next step."),
+        fieldErr ||
+          getApiErrorMessage(err, "Failed to move deal to the next step."),
       );
     } finally {
       setMovingNext(false);
@@ -401,6 +457,94 @@ export function DealQualificationSheet({
                 clearMissing("Requirement");
               }}
             />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label>Scope of work</Label>
+              {scopeOptionsLoaded &&
+                !scopeOptionsError &&
+                form.scopeOfWork.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-auto px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                    disabled={busy}
+                    onClick={() => {
+                      setScopeFieldError(null);
+                      setForm((prev) => ({ ...prev, scopeOfWork: [] }));
+                    }}
+                  >
+                    Clear all
+                  </Button>
+                )}
+            </div>
+
+            {scopeOptionsLoading && (
+              <div className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading scope options…
+              </div>
+            )}
+
+            {!scopeOptionsLoading && scopeOptionsError && (
+              <Alert variant="destructive">
+                <AlertCircle className="h-4 w-4" />
+                <AlertTitle>Could not load scope options</AlertTitle>
+                <AlertDescription className="space-y-2">
+                  <p>
+                    {scopeOptionsError} Saving will keep this deal&apos;s
+                    existing scope of work unchanged.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void reloadScopeOptions()}
+                    disabled={busy}
+                  >
+                    Retry
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {!scopeOptionsLoading &&
+              !scopeOptionsError &&
+              scopeOptionsLoaded && (
+                <div className="grid grid-cols-1 gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
+                  {scopeOptions.map((option) => {
+                    const id = `qualification-scope-${option.value
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, "-")}`;
+                    const checked = form.scopeOfWork.includes(option.value);
+                    return (
+                      <label
+                        key={option.value}
+                        htmlFor={id}
+                        className="flex min-w-0 cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted/60"
+                      >
+                        <Checkbox
+                          id={id}
+                          checked={checked}
+                          disabled={busy}
+                          onCheckedChange={(next) =>
+                            toggleScopeOption(option.value, Boolean(next))
+                          }
+                        />
+                        <span className="truncate">{option.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+            {scopeFieldError && (
+              <p className="text-xs text-destructive" role="alert">
+                {scopeFieldError}
+              </p>
+            )}
           </div>
         </div>
 
