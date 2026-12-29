@@ -2482,6 +2482,7 @@ export interface Deal {
   decision_maker_name?: string | null;
   timeline?: string | null;
   requirement?: string | null;
+  scope_of_work?: string[];
   source?: string;
   tags?: string[];
   notes?: string;
@@ -2521,6 +2522,7 @@ export interface CreateDealInput {
   decision_maker_id?: number | null;
   timeline?: string | null;
   requirement?: string | null;
+  scope_of_work?: string[];
   source?: string;
   tags?: string[];
   notes?: string;
@@ -2654,7 +2656,25 @@ export interface CreateDealActivityInput {
   contact_id?: number;
 }
 
+export type DealScopeKind = "project" | "support";
+
+export interface DealScopeOption {
+  value: string;
+  label: string;
+  kind: DealScopeKind;
+}
+
+export interface DealScopeOptionsResponse {
+  options: DealScopeOption[];
+}
+
 export const dealsApi = {
+  getScopeOfWorkOptions: async (): Promise<DealScopeOptionsResponse> => {
+    return fetchApi<DealScopeOptionsResponse>(
+      "/api/deals/scope-of-work-options",
+    );
+  },
+
   getAll: async (
     params?: CollectionListQueryParams,
   ): Promise<DealsResponse> => {
