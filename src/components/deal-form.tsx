@@ -38,6 +38,7 @@ import { useCurrency } from "@/contexts/currency-context";
 import { usePermission } from "@/hooks/use-permission";
 import { LostReasonDialog } from "@/components/lost-reason-dialog";
 import { isLostDealStage, isLostDealState } from "@/lib/deal-stage";
+import { DEAL_CURRENCIES } from "@/lib/deal-qualification";
 
 interface DealFormProps {
   deal?: Deal;
@@ -58,7 +59,6 @@ const FALLBACK_STAGE_NAMES = [
   "Maintenance - Project Delivered",
 ];
 
-const CURRENCIES = ["USD", "EUR", "GBP", "INR", "JPY", "CAD", "AUD"];
 const CREATE_NEW_CONTACT_VALUE = "__create_new_contact__";
 const CREATE_NEW_COMPANY_VALUE = "__create_new_company__";
 
@@ -355,7 +355,7 @@ export function DealForm({ deal, onSuccess, onCancel }: DealFormProps) {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {CURRENCIES.map((currency) => (
+              {DEAL_CURRENCIES.map((currency) => (
                 <SelectItem key={currency} value={currency}>
                   {currency}
                 </SelectItem>

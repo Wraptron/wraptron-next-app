@@ -2476,7 +2476,12 @@ export interface Deal {
   probability: number;
   expected_close_date?: string;
   actual_close_date?: string;
-  owner_id?: number;
+  owner_id?: number | null;
+  budget_unknown?: boolean;
+  decision_maker_id?: number | null;
+  decision_maker_name?: string | null;
+  timeline?: string | null;
+  requirement?: string | null;
   source?: string;
   tags?: string[];
   notes?: string;
@@ -2511,7 +2516,11 @@ export interface CreateDealInput {
   stage?: string;
   probability?: number;
   expected_close_date?: string;
-  owner_id?: number;
+  owner_id?: number | null;
+  budget_unknown?: boolean;
+  decision_maker_id?: number | null;
+  timeline?: string | null;
+  requirement?: string | null;
   source?: string;
   tags?: string[];
   notes?: string;
@@ -2685,7 +2694,12 @@ export const dealsApi = {
 
   update: async (
     id: number,
-    data: Partial<CreateDealInput & { lost_reason?: string }>,
+    data: Partial<
+      Omit<CreateDealInput, "value"> & {
+        value?: number | null;
+        lost_reason?: string;
+      }
+    >,
   ): Promise<Deal> => {
     return fetchApi<Deal>(`/api/deals/${id}`, {
       method: "PUT",
