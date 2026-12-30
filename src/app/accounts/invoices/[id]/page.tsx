@@ -23,7 +23,27 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { ArrowLeft, Ban, Loader2, Mail, Pencil, Trash2 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  ArrowLeft,
+  Ban,
+  ChevronDown,
+  FileDown,
+  FileText,
+  Loader2,
+  Mail,
+  MessageCircle,
+  Pencil,
+  Printer,
+  Share2,
+  Trash2,
+} from "lucide-react";
 
 function formatVoidedAt(value: string | null | undefined): string {
   if (!value) return "";
@@ -52,8 +72,13 @@ export default function InvoiceDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [viewingPdf, setViewingPdf] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [hasLivePayments, setHasLivePayments] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+
+  const canNativeShare =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   const id = typeof params.id === "string" ? parseInt(params.id, 10) : NaN;
 
@@ -103,6 +128,99 @@ export default function InvoiceDetailPage() {
     }
   };
 
+  const handleViewPdf = async () => {
+    if (!invoice || viewingPdf) return;
+    setViewingPdf(true);
+    setActionError(null);
+    try {
+      const blob = await invoicesApi.downloadPdf(invoice.id);
+      const url = URL.createObjectURL(blob);
+      const opened = window.open(url, "_blank", "noopener,noreferrer");
+      if (!opened) {
+        setActionError("Pop-up blocked. Please allow pop-ups to view the PDF.");
+        URL.revokeObjectURL(url);
+        return;
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Failed to open PDF. Please try again.");
+    } finally {
+      setViewingPdf(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!invoice || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setActionError(null);
+    try {
+      const blob = await invoicesApi.downloadPdf(invoice.id);
+      const safeNumber = (invoice.invoice_number || `INV-${invoice.id}`).replace(
+        /[^\w.-]+/g,
+        "-",
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Invoice-${safeNumber}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Failed to download PDF. Please try again.");
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const formatShareTotal = (inv: Invoice) =>
+    new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+    }).format(Number(inv.total || 0));
+
+  const handleWhatsAppShare = () => {
+    if (!invoice || typeof window === "undefined") return;
+    const text = `Invoice ${invoice.invoice_number || ""} for ${
+      invoice.customer_name || "Customer"
+    } - ${formatShareTotal(invoice)}\nView document: ${window.location.origin}/accounts/invoices/${invoice.id}`;
+    window.open(
+      `https://wa.me/?text=${encodeURIComponent(text)}`,
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+
+  const handleEmailShare = () => {
+    if (!invoice || typeof window === "undefined") return;
+    const orgName = settings?.company_name || "Wraptron";
+    const subject = `Invoice ${invoice.invoice_number || ""} from ${orgName}`;
+    const body = `Dear ${invoice.customer_name || "Customer"},\n\nPlease review invoice ${
+      invoice.invoice_number || ""
+    }.\nTotal Amount: ${formatShareTotal(invoice)}\n\nView document:\n${
+      window.location.origin
+    }/accounts/invoices/${invoice.id}\n\nRegards,\n${orgName}`;
+    window.location.href = `mailto:?subject=${encodeURIComponent(
+      subject,
+    )}&body=${encodeURIComponent(body)}`;
+  };
+
+  const handleNativeShare = async () => {
+    if (!invoice || !canNativeShare) return;
+    try {
+      await navigator.share({
+        title: `Invoice ${invoice.invoice_number || ""}`,
+        text: `Invoice ${invoice.invoice_number || ""} for ${
+          invoice.customer_name || "Customer"
+        } - ${formatShareTotal(invoice)}`,
+        url: `${window.location.origin}/accounts/invoices/${invoice.id}`,
+      });
+    } catch {
+      // User cancelled
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -145,8 +263,8 @@ export default function InvoiceDetailPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-4xl px-4 py-8">
-        <div className="mb-6">
+      <div className="mx-auto max-w-4xl px-4 py-8 print:max-w-none print:p-0">
+        <div className="mb-6 print:hidden">
           <Link href="/accounts/invoices">
             <Button variant="ghost" className="mb-4">
               <ArrowLeft className="mr-2 h-4 w-4" />
@@ -229,24 +347,80 @@ export default function InvoiceDetailPage() {
                   Delete
                 </Button>
               )}
+              <DropdownMenu>
+                <div className="inline-flex rounded-md shadow-xs">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => window.print()}
+                    className="rounded-r-none border-r border-primary-foreground/20"
+                  >
+                    <Printer className="h-4 w-4" />
+                    <span>Print</span>
+                  </Button>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="rounded-l-none px-2"
+                      aria-label="Print, PDF and share options"
+                      title="Print, PDF and share options"
+                    >
+                      <ChevronDown className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </div>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuItem onClick={() => window.print()}>
+                    <Printer className="mr-2 h-4 w-4" />
+                    Print Document
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={handleViewPdf} disabled={viewingPdf}>
+                    <FileText className="mr-2 h-4 w-4" />
+                    {viewingPdf ? "Opening PDF..." : "View PDF"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={handleDownloadPdf}
+                    disabled={downloadingPdf}
+                  >
+                    <FileDown className="mr-2 h-4 w-4" />
+                    {downloadingPdf ? "Generating PDF..." : "Download PDF"}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={handleWhatsAppShare}>
+                    <MessageCircle className="mr-2 h-4 w-4 text-emerald-600" />
+                    Share via WhatsApp
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={handleEmailShare}>
+                    <Mail className="mr-2 h-4 w-4 text-blue-600" />
+                    Share via Email
+                  </DropdownMenuItem>
+                  {canNativeShare && (
+                    <DropdownMenuItem onClick={handleNativeShare}>
+                      <Share2 className="mr-2 h-4 w-4 text-purple-600" />
+                      Share to Apps...
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </div>
 
         {actionError && (
-          <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+          <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 print:hidden">
             {actionError}
           </div>
         )}
 
         {actionMessage && (
-          <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+          <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800 print:hidden dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
             {actionMessage}
           </div>
         )}
 
         {lockState === "void" && (
-          <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
+          <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm print:hidden">
             <p className="font-medium text-destructive">
               This invoice is void and can no longer be edited, emailed, or deleted.
             </p>
@@ -261,7 +435,7 @@ export default function InvoiceDetailPage() {
           </div>
         )}
         {lockState === "sent" && (
-          <p className="mb-4 text-sm text-muted-foreground">
+          <p className="mb-4 text-sm text-muted-foreground print:hidden">
             This invoice has been sent and can no longer be edited or deleted.
             {hasLivePayments
               ? " It has recorded payments; void those payments before voiding the invoice."
@@ -269,14 +443,10 @@ export default function InvoiceDetailPage() {
           </p>
         )}
 
-        <Card>
-          <CardContent className="pt-6">
-            <InvoicePreview invoice={invoice} settings={settings} />
-          </CardContent>
-        </Card>
+        <InvoicePreview invoice={invoice} settings={settings} />
 
         {showPayments && (
-          <div id="payments" className="mt-6 scroll-mt-20">
+          <div id="payments" className="mt-6 scroll-mt-20 print:hidden">
             <InvoicePayments
               invoiceId={invoice.id}
               refreshKey={refreshKey}
@@ -286,7 +456,7 @@ export default function InvoiceDetailPage() {
           </div>
         )}
 
-        <div className="mt-6">
+        <div className="mt-6 print:hidden">
           <InvoiceHistory invoiceId={invoice.id} refreshKey={refreshKey} />
         </div>
 

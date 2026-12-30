@@ -878,7 +878,7 @@ export function AccountsDashboard() {
           </h1>
           <p className="text-sm text-muted-foreground max-w-2xl">
             Profit and loss and cash flow statements from invoices and expense
-            bills. Draft and void bills are not counted as expenses.
+            bills (GST-inclusive totals). Draft and void records are excluded.
           </p>
         </div>
         <Button asChild variant="outline" size="sm" className="shrink-0">

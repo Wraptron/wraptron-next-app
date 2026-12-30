@@ -4034,6 +4034,32 @@ export const invoicesApi = {
   delete: async (id: number): Promise<void> => {
     return fetchApi<void>(`/api/invoices/${id}`, { method: "DELETE" });
   },
+  downloadPdf: async (id: number): Promise<Blob> => {
+    const token = getAuthToken();
+    const activeOrgId = getActiveOrgId();
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (activeOrgId != null) headers["X-Organization-Id"] = String(activeOrgId);
+    const res = await fetch(`${API_BASE_URL}/api/invoices/${id}/pdf`, { headers });
+    if (!res.ok) {
+      let message = `Failed to generate invoice PDF (HTTP ${res.status})`;
+      try {
+        const text = await res.text();
+        if (text) {
+          try {
+            const body = JSON.parse(text) as { error?: string };
+            if (body?.error) message = body.error;
+          } catch {
+            message = `Failed to generate invoice PDF (HTTP ${res.status}: ${text.slice(0, 120)})`;
+          }
+        }
+      } catch {
+        // Ignore unreadable error body
+      }
+      throw new ApiError(message, res.status);
+    }
+    return res.blob();
+  },
   getPayments: async (id: number): Promise<InvoicePaymentsResponse> => {
     return fetchApi<InvoicePaymentsResponse>(`/api/invoices/${id}/payments`);
   },

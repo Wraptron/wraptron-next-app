@@ -14,11 +14,19 @@ import {
   type CreateBillInput,
   type Vendor,
 } from "@/lib/api";
-import { GST_STATES, GST_TREATMENT_LABELS, stateLabel } from "@/lib/gst";
+import { GST_STATES, GST_TREATMENT_LABELS, stateLabel, type GstTreatment } from "@/lib/gst";
 import { ALLOWED_GST_RATES, calculateInvoiceTax } from "@/lib/gst-tax";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -132,6 +140,14 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
   const idempotencyKey = useRef<string>(crypto.randomUUID());
 
   const [ourStateCode, setOurStateCode] = useState<string | null>(null);
+  const [addVendorOpen, setAddVendorOpen] = useState(false);
+  const [newVendorName, setNewVendorName] = useState("");
+  const [newVendorTreatment, setNewVendorTreatment] = useState<GstTreatment>("registered");
+  const [newVendorState, setNewVendorState] = useState("");
+  const [newVendorGstin, setNewVendorGstin] = useState("");
+  const [newVendorSaving, setNewVendorSaving] = useState(false);
+  const [newVendorError, setNewVendorError] = useState<string | null>(null);
+  const [newVendorFields, setNewVendorFields] = useState<Record<string, string>>({});
 
   useEffect(() => {
     vendorsApi
@@ -180,7 +196,66 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
   const canClaimItc = vendor?.gst_treatment === "registered";
   const vendorBlocked = vendor?.gst_treatment === "sez" || vendor?.gst_treatment === "export";
 
+  const applyVendorSelection = (nextId: string, nextList?: Vendor[]) => {
+    const list = nextList ?? vendors;
+    const next = list?.find((v) => String(v.id) === nextId);
+    update({
+      vendor_id: nextId,
+      items: next?.gst_treatment === "unregistered"
+        ? draft.items.map((i) => ({ ...i, gst_rate: "0", itc_eligible: false }))
+        : draft.items,
+    });
+    setFieldErrors((prev) => {
+      if (!prev.vendor_id) return prev;
+      const copy = { ...prev };
+      delete copy.vendor_id;
+      return copy;
+    });
+  };
+
+  const handleCreateVendor = async () => {
+    if (!newVendorName.trim()) {
+      setNewVendorFields({ name: "Vendor name is required" });
+      setNewVendorError("Vendor name is required");
+      return;
+    }
+    setNewVendorSaving(true);
+    setNewVendorError(null);
+    setNewVendorFields({});
+    try {
+      const created = await vendorsApi.create({
+        name: newVendorName.trim(),
+        gst_treatment: newVendorTreatment,
+        state_code: newVendorTreatment === "export" ? null : newVendorState || null,
+        gstin: newVendorTreatment === "registered" || newVendorTreatment === "sez"
+          ? newVendorGstin.trim() || null
+          : null,
+      });
+      const updatedList = [...(vendors ?? []), created].sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
+      setVendors(updatedList);
+      applyVendorSelection(String(created.id), updatedList);
+      setAddVendorOpen(false);
+      setNewVendorName("");
+      setNewVendorTreatment("registered");
+      setNewVendorState(ourStateCode ?? "");
+      setNewVendorGstin("");
+    } catch (e) {
+      const data = e instanceof ApiError ? (e.data as { fields?: Record<string, string> } | undefined) : undefined;
+      if (data?.fields) setNewVendorFields(data.fields);
+      setNewVendorError(e instanceof Error ? e.message : "Failed to create vendor");
+    } finally {
+      setNewVendorSaving(false);
+    }
+  };
+
   const onSave = async () => {
+    if (!draft.vendor_id) {
+      setFieldErrors({ vendor_id: "Choose a vendor" });
+      setError("Choose a vendor before saving the bill.");
+      return;
+    }
     if (!draft.items.some((item) => item.item_description.trim())) {
       setError("Add at least one line with a description.");
       return;
@@ -189,7 +264,7 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
     setError(null);
     setFieldErrors({});
     const payload: CreateBillInput = {
-      vendor_id: draft.vendor_id ? Number(draft.vendor_id) : null,
+      vendor_id: Number(draft.vendor_id),
       vendor_bill_number: draft.vendor_bill_number.trim() || null,
       bill_date: draft.bill_date || undefined,
       due_date: draft.due_date || null,
@@ -250,29 +325,35 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
         <CardContent className="space-y-6">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-2 md:col-span-2">
-              <Label>Vendor (optional)</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label>Vendor *</Label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setNewVendorError(null);
+                    setNewVendorFields({});
+                    if (!newVendorState && ourStateCode) setNewVendorState(ourStateCode);
+                    setAddVendorOpen(true);
+                  }}
+                >
+                  <Plus className="mr-1 h-3.5 w-3.5" />
+                  Add vendor
+                </Button>
+              </div>
               <Select
-                value={draft.vendor_id || "none"}
-                onValueChange={(value) => {
-                  const nextId = value === "none" ? "" : value;
-                  const next = vendors?.find((v) => String(v.id) === nextId);
-                  update({
-                    vendor_id: nextId,
-                    items: next?.gst_treatment === "unregistered"
-                      ? draft.items.map((i) => ({ ...i, gst_rate: "0" }))
-                      : draft.items,
-                  });
-                }}
+                value={draft.vendor_id || undefined}
+                onValueChange={(value) => applyVendorSelection(value)}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-invalid={Boolean(fieldErrors.vendor_id)}>
                   <SelectValue
                     placeholder={vendors === null
                       ? "Loading vendors…"
-                      : "No vendor"}
+                      : "Select a vendor"}
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No vendor</SelectItem>
                   {vendors?.map((v) => (
                     <SelectItem key={v.id} value={String(v.id)}>
                       {v.name}
@@ -284,7 +365,8 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
               {fieldErrors.vendor_id && <p className="text-sm text-destructive">{fieldErrors.vendor_id}</p>}
               {vendors !== null && vendors.length === 0 && (
                 <p className="text-sm text-muted-foreground">
-                  Add vendors on the <Link className="underline" href="/accounts/vendors">Vendors</Link> page first.
+                  No vendors yet. Click <strong>Add vendor</strong> above or manage them on the{" "}
+                  <Link className="underline" href="/accounts/vendors">Vendors</Link> page.
                 </p>
               )}
               {vendor && (
@@ -633,6 +715,103 @@ export function BillForm({ bill, onSaved, cancelHref }: BillFormProps) {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={addVendorOpen} onOpenChange={setAddVendorOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add vendor</DialogTitle>
+            <DialogDescription>
+              Create a vendor without leaving this bill. For Salaries, choose Unregistered (0% GST).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            {newVendorError && (
+              <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {newVendorError}
+              </p>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="quick-vendor-name">Vendor name *</Label>
+              <Input
+                id="quick-vendor-name"
+                value={newVendorName}
+                onChange={(e) => setNewVendorName(e.target.value)}
+                placeholder="e.g. ACT Fibernet, AWS India, Payroll / Employees"
+              />
+              {newVendorFields.name && <p className="text-xs text-destructive">{newVendorFields.name}</p>}
+            </div>
+            <div className="space-y-1.5">
+              <Label>GST treatment *</Label>
+              <Select
+                value={newVendorTreatment}
+                onValueChange={(value) => {
+                  const treatment = value as GstTreatment;
+                  setNewVendorTreatment(treatment);
+                  if (treatment === "unregistered" || treatment === "export") setNewVendorGstin("");
+                  if (treatment === "export") setNewVendorState("");
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(GST_TREATMENT_LABELS) as GstTreatment[]).map((treatment) => (
+                    <SelectItem key={treatment} value={treatment}>
+                      {GST_TREATMENT_LABELS[treatment]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {newVendorFields.gst_treatment && (
+                <p className="text-xs text-destructive">{newVendorFields.gst_treatment}</p>
+              )}
+            </div>
+            {newVendorTreatment !== "export" && (
+              <div className="space-y-1.5">
+                <Label>State *</Label>
+                <Select value={newVendorState || undefined} onValueChange={setNewVendorState}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose a state" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {GST_STATES.map((s) => (
+                      <SelectItem key={s.code} value={s.code}>
+                        {s.name} ({s.code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {newVendorFields.state_code && (
+                  <p className="text-xs text-destructive">{newVendorFields.state_code}</p>
+                )}
+              </div>
+            )}
+            {(newVendorTreatment === "registered" || newVendorTreatment === "sez") && (
+              <div className="space-y-1.5">
+                <Label htmlFor="quick-vendor-gstin">GSTIN *</Label>
+                <Input
+                  id="quick-vendor-gstin"
+                  value={newVendorGstin}
+                  onChange={(e) => setNewVendorGstin(e.target.value.toUpperCase())}
+                  placeholder="e.g. 33AAACT1234A1Z5"
+                  maxLength={15}
+                />
+                {newVendorFields.gstin && (
+                  <p className="text-xs text-destructive">{newVendorFields.gstin}</p>
+                )}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAddVendorOpen(false)} disabled={newVendorSaving}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={handleCreateVendor} disabled={newVendorSaving}>
+              {newVendorSaving ? "Saving…" : "Save vendor"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
