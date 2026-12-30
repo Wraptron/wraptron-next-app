@@ -20,10 +20,11 @@ export function isGitHubTokenError(err: unknown): boolean {
   return data?.code === "github_api_error" && data.github_status === 401;
 }
 
-/** Field-level validation errors (`{ fields: { name: message } }`) from a 400. */
+/** Field-level validation errors (`{ fields }` or `{ fieldErrors }`) from a 400. */
 export function getApiFieldErrors(err: unknown): Record<string, string> {
   if (!(err instanceof ApiError) || err.status !== 400) return {};
-  const fields = (err.data as { fields?: unknown } | undefined)?.fields;
+  const data = err.data as { fields?: unknown; fieldErrors?: unknown } | undefined;
+  const fields = data?.fields ?? data?.fieldErrors;
   if (!fields || typeof fields !== "object") return {};
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
@@ -2503,8 +2504,17 @@ export interface Deal {
   owner_name?: string;
   contacts_associated?: number[];
   companies_associated?: number[];
-  /** Set when a project is auto-created from a closed-won transition. */
-  project_id?: number;
+  /** Set when a project is auto-created from a closed-won transition or joined from projects. */
+  project_id?: number | null;
+  /** Returned on POST/PUT responses when a deal becomes won. */
+  project?: DealProjectSummary;
+}
+
+export interface DealProjectSummary {
+  id: number;
+  project_name: string;
+  status: string;
+  created: boolean;
 }
 
 export interface CreateDealInput {

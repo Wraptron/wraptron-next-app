@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DealQualificationSheet } from "@/components/deal-qualification-sheet";
 import { DealScopeBadges } from "@/components/deal-scope-badges";
 import { LostReasonDialog } from "@/components/lost-reason-dialog";
+import { WonScopeDialog } from "@/components/won-scope-dialog";
 import { QualificationProgressBar } from "@/components/qualification-progress-bar";
 import { useAuth } from "@/contexts/auth-context";
 import { useCurrency } from "@/contexts/currency-context";
@@ -22,9 +23,11 @@ import {
   formatQualificationDate,
 } from "@/lib/deal-qualification";
 import {
+  formatWonProjectMessage,
   getLostStageName,
   getNextDealStage,
   isClosedDealState,
+  needsScopeForWonTransition,
 } from "@/lib/deal-stage";
 import {
   AlertCircle,
@@ -58,6 +61,8 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
   const [lostDialogError, setLostDialogError] = useState<string | null>(null);
   const [markingLost, setMarkingLost] = useState(false);
+  const [wonDialogOpen, setWonDialogOpen] = useState(false);
+  const [wonDialogError, setWonDialogError] = useState<string | null>(null);
   const [missingFields, setMissingFields] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -108,7 +113,7 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
       : "Not set";
 
   const handleMoveToNextStep = async () => {
-    if (!canEdit || isClosed) return;
+    if (!canEdit || isClosed || busy) return;
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -124,15 +129,58 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
       return;
     }
 
+    if (
+      needsScopeForWonTransition({
+        previousStage: deal.stage,
+        previousStatus: deal.status,
+        nextStage,
+        scopeOfWork: deal.scope_of_work,
+        projectId: deal.project_id,
+      })
+    ) {
+      setWonDialogError(null);
+      setWonDialogOpen(true);
+      return;
+    }
+
     setMissingFields([]);
     setMovingNext(true);
     try {
       const updated = await dealsApi.update(deal.id, { stage: nextStage });
-      setSuccessMessage(`Deal moved to "${nextStage}".`);
+      setSuccessMessage(
+        updated.project
+          ? formatWonProjectMessage(updated.project)
+          : `Deal moved to "${nextStage}".`,
+      );
       onRefresh(updated);
     } catch (err) {
       setErrorMessage(
         getApiErrorMessage(err, "Failed to move deal to the next step."),
+      );
+    } finally {
+      setMovingNext(false);
+    }
+  };
+
+  const handleConfirmWon = async (selectedScope: string[]) => {
+    if (!canEdit || isClosed || !nextStage || busy) return;
+    setWonDialogError(null);
+    setMovingNext(true);
+    try {
+      const updated = await dealsApi.update(deal.id, {
+        stage: nextStage,
+        scope_of_work: selectedScope,
+      });
+      setWonDialogOpen(false);
+      setSuccessMessage(
+        updated.project
+          ? formatWonProjectMessage(updated.project)
+          : `Deal moved to "${nextStage}".`,
+      );
+      onRefresh(updated);
+    } catch (err) {
+      setWonDialogError(
+        getApiErrorMessage(err, "Failed to mark deal as won."),
       );
     } finally {
       setMovingNext(false);
@@ -361,6 +409,18 @@ export function DealQualification({ deal, onRefresh }: DealQualificationProps) {
           setLostDialogError(null);
         }}
         onConfirm={(trimmedReason) => void handleConfirmLost(trimmedReason)}
+      />
+
+      <WonScopeDialog
+        open={wonDialogOpen}
+        dealTitle={deal.title}
+        submitting={movingNext}
+        error={wonDialogError}
+        onCancel={() => {
+          setWonDialogOpen(false);
+          setWonDialogError(null);
+        }}
+        onConfirm={(selectedScope) => void handleConfirmWon(selectedScope)}
       />
     </Card>
   );

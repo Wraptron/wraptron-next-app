@@ -20,9 +20,14 @@ import { DealFormSheet } from "@/components/deal-form-sheet";
 import { DealActivities } from "@/components/deal-activities";
 import { DealQualification } from "@/components/deal-qualification";
 import { DealScopeBadges } from "@/components/deal-scope-badges";
+import { WonProjectBanner } from "@/components/won-project-banner";
 import { useCurrency } from "@/contexts/currency-context";
 import { useDealScopeOptions } from "@/hooks/use-deal-scope-options";
-import { dealsApi, type Deal } from "@/lib/api";
+import {
+  dealsApi,
+  type Deal,
+  type DealProjectSummary,
+} from "@/lib/api";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { ArrowLeft, Edit, Loader2, Trash2 } from "lucide-react";
 import {
@@ -53,6 +58,8 @@ export default function DealDetailPage() {
   const [activeTab, setActiveTab] = useState("overview");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [wonProjectBanner, setWonProjectBanner] =
+    useState<DealProjectSummary | null>(null);
 
   const id = typeof params.id === "string" ? parseInt(params.id, 10) : NaN;
 
@@ -84,6 +91,9 @@ export default function DealDetailPage() {
   const handleDealUpdated = (updatedDeal?: Deal) => {
     if (updatedDeal) {
       setDeal((prev) => (prev ? { ...prev, ...updatedDeal } : updatedDeal));
+      if (updatedDeal.project) {
+        setWonProjectBanner(updatedDeal.project);
+      }
     }
     // Refresh joined names (owner, decision maker, etc.) in the background
     // without showing the full-page loader or losing tab/scroll position.
@@ -110,8 +120,14 @@ export default function DealDetailPage() {
     return () => setTitle(null);
   }, [deal, setTitle]);
 
-  const handleFormSuccess = () => {
+  const handleFormSuccess = (savedDeal?: Deal) => {
     setSheetOpen(false);
+    if (savedDeal) {
+      setDeal((prev) => (prev ? { ...prev, ...savedDeal } : savedDeal));
+      if (savedDeal.project) {
+        setWonProjectBanner(savedDeal.project);
+      }
+    }
     fetchDeal({ silent: true });
   };
 
@@ -193,6 +209,13 @@ export default function DealDetailPage() {
           </div>
         </div>
       </div>
+
+      {wonProjectBanner && (
+        <WonProjectBanner
+          project={wonProjectBanner}
+          onDismiss={() => setWonProjectBanner(null)}
+        />
+      )}
 
       <Tabs
         value={activeTab}
@@ -305,15 +328,30 @@ export default function DealDetailPage() {
                   </p>
                 </div>
               </div>
-              <div>
-                <p className="text-sm font-medium text-muted-foreground mb-1.5">
-                  Scope of work
-                </p>
-                <DealScopeBadges
-                  values={deal.scope_of_work}
-                  labelFor={scopeLabelFor}
-                  emptyLabel="Not set"
-                />
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground mb-1.5">
+                    Scope of work
+                  </p>
+                  <DealScopeBadges
+                    values={deal.scope_of_work}
+                    labelFor={scopeLabelFor}
+                    emptyLabel="Not set"
+                  />
+                </div>
+                {deal.project_id != null && (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground mb-1.5">
+                      Linked project
+                    </p>
+                    <Link
+                      href={`/projects/${deal.project_id}`}
+                      className="text-sm font-medium text-primary hover:underline"
+                    >
+                      View project #{deal.project_id}
+                    </Link>
+                  </div>
+                )}
               </div>
               {deal.lost_reason && (
                 <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3">

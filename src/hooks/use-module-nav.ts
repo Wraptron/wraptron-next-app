@@ -68,10 +68,18 @@ export function useModuleNav(pathnameOverride?: string | null) {
   );
 
   const searchSection = searchParams?.get("section") ?? null;
+  const searchFrom = searchParams?.get("from") ?? null;
 
   const { activeItemId, expandedParentId } = useMemo(
-    () => resolveActiveNavItem(pathname, searchSection, context, menuItems),
-    [pathname, searchSection, context, menuItems],
+    () =>
+      resolveActiveNavItem(
+        pathname,
+        searchSection,
+        context,
+        menuItems,
+        searchFrom,
+      ),
+    [pathname, searchSection, context, menuItems, searchFrom],
   );
 
   return {

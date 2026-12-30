@@ -11,7 +11,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Download, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
-import { dealsApi, salesStagesApi, type CreateDealInput } from "@/lib/api";
+import {
+  dealsApi,
+  getApiErrorMessage,
+  getApiFieldErrors,
+  salesStagesApi,
+  type CreateDealInput,
+} from "@/lib/api";
 import { useCurrency } from "@/contexts/currency-context";
 
 const TEMPLATE_HEADERS = [
@@ -168,12 +174,9 @@ export function DealImportSheet({
             created++;
           } catch (err) {
             failed++;
-            const msg = err instanceof Error ? err.message : String(err);
+            const fieldErr = getApiFieldErrors(err).scope_of_work;
+            const msg = fieldErr || getApiErrorMessage(err, "Import failed.");
             errors.push(`Row ${i + 2}: ${msg}`);
-            if (errors.length >= 5) {
-              errors.push(`... and ${rows.length - i - 1} more`);
-              break;
-            }
           }
         }
         setImportResult({ created, failed, errors });
@@ -244,22 +247,26 @@ export function DealImportSheet({
           </div>
           {importResult && (
             <div className="rounded-lg border p-4 space-y-2">
-              <div className="flex items-center gap-2 text-sm">
-                {importResult.created > 0 && (
-                  <span className="flex items-center gap-1 text-green-700">
-                    <CheckCircle2 className="h-4 w-4" />
-                    {importResult.created} deal{importResult.created !== 1 ? "s" : ""} created
-                  </span>
-                )}
-                {importResult.failed > 0 && (
-                  <span className="flex items-center gap-1 text-amber-700">
-                    <AlertCircle className="h-4 w-4" />
-                    {importResult.failed} failed
-                  </span>
-                )}
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <span className="flex items-center gap-1 text-green-700 dark:text-green-400">
+                  <CheckCircle2 className="h-4 w-4" />
+                  {importResult.created} succeeded
+                </span>
+                <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                  <AlertCircle className="h-4 w-4" />
+                  {importResult.failed} failed
+                </span>
               </div>
+              {importResult.created > 0 && importResult.failed > 0 && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  Warning: re-importing the whole file will duplicate the{" "}
+                  {importResult.created} row
+                  {importResult.created === 1 ? "" : "s"} that already
+                  succeeded. Fix and import only the failed rows.
+                </p>
+              )}
               {importResult.errors.length > 0 && (
-                <ul className="text-xs text-muted-foreground list-disc list-inside space-y-0.5">
+                <ul className="max-h-48 overflow-y-auto text-xs text-muted-foreground list-disc list-inside space-y-1">
                   {importResult.errors.map((e, i) => (
                     <li key={i}>{e}</li>
                   ))}

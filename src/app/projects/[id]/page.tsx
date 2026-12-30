@@ -504,6 +504,9 @@ export default function ProjectPage() {
   const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const fromSupport = searchParams?.get("from") === "support";
+  const backHref = fromSupport ? "/projects/support" : "/projects";
+  const backLabel = fromSupport ? "Back to Support" : "Back to Projects";
   const { setTitle, setSubtitle } = usePageTitle();
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
@@ -626,8 +629,8 @@ export default function ProjectPage() {
         <Card className="max-w-md">
           <CardContent className="pt-6">
             <p className="text-red-600 mb-4">{error || "Project not found"}</p>
-            <Link href="/projects">
-              <Button variant="outline">Back to Projects</Button>
+            <Link href={backHref}>
+              <Button variant="outline">{backLabel}</Button>
             </Link>
           </CardContent>
         </Card>
@@ -649,10 +652,10 @@ export default function ProjectPage() {
     <div className="min-h-screen bg-background text-foreground">
       <div className="w-full px-3 py-4 sm:px-4 sm:py-6 lg:px-8 lg:py-8 xl:px-10">
         <div className="mb-4 sm:mb-6">
-          <Link href="/projects">
+          <Link href={backHref}>
             <Button variant="ghost" className="mb-3 sm:mb-4 -ml-1">
               <ArrowLeft className="h-4 w-4 mr-2" />
-              Back to Projects
+              {backLabel}
             </Button>
           </Link>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

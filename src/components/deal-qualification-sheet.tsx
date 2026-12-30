@@ -24,15 +24,17 @@ import {
 } from "@/components/ui/select";
 import { ContactPicker } from "@/components/contact-picker";
 import { QualificationProgressBar } from "@/components/qualification-progress-bar";
+import { ScopeOfWorkChecklist } from "@/components/scope-of-work-checklist";
+import { WonScopeDialog } from "@/components/won-scope-dialog";
 import { useCurrency } from "@/contexts/currency-context";
 import { useDealOwners } from "@/hooks/use-deal-owners";
 import { useDealScopeOptions } from "@/hooks/use-deal-scope-options";
 import { useSalesStages } from "@/hooks/use-sales-stages";
 import {
-  ApiError,
   contactsApi,
   dealsApi,
   getApiErrorMessage,
+  getApiFieldErrors,
   type Contact,
   type Deal,
 } from "@/lib/api";
@@ -41,7 +43,12 @@ import {
   evaluateQualification,
   toDateInputValue,
 } from "@/lib/deal-qualification";
-import { getNextDealStage, isClosedDealState } from "@/lib/deal-stage";
+import {
+  formatWonProjectMessage,
+  getNextDealStage,
+  isClosedDealState,
+  needsScopeForWonTransition,
+} from "@/lib/deal-stage";
 import { AlertCircle, ArrowRight, Loader2, Save } from "lucide-react";
 
 const NO_OWNER_VALUE = "__no_owner__";
@@ -108,6 +115,8 @@ export function DealQualificationSheet({
   const [missingFields, setMissingFields] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [scopeFieldError, setScopeFieldError] = useState<string | null>(null);
+  const [wonDialogOpen, setWonDialogOpen] = useState(false);
+  const [wonDialogError, setWonDialogError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -183,14 +192,8 @@ export function DealQualificationSheet({
     return basePayload;
   };
 
-  const extractScopeError = (err: unknown): string | null => {
-    if (!(err instanceof ApiError)) return null;
-    const fieldErrors = (
-      err.data as { fieldErrors?: Record<string, unknown> } | undefined
-    )?.fieldErrors;
-    const value = fieldErrors?.scope_of_work;
-    return typeof value === "string" ? value : null;
-  };
+  const extractScopeError = (err: unknown): string | null =>
+    getApiFieldErrors(err).scope_of_work ?? null;
 
   const toggleScopeOption = (value: string, checked: boolean) => {
     setScopeFieldError(null);
@@ -232,6 +235,7 @@ export function DealQualificationSheet({
   };
 
   const handleSaveAndMoveNext = async () => {
+    if (busy) return;
     setErrorMessage(null);
     setScopeFieldError(null);
     if (evaluation.missingLabels.length > 0) {
@@ -246,6 +250,21 @@ export function DealQualificationSheet({
       return;
     }
 
+    // Always use the form's current scope; never fall back to deal.scope_of_work.
+    if (
+      needsScopeForWonTransition({
+        previousStage: deal.stage,
+        previousStatus: deal.status,
+        nextStage,
+        scopeOfWork: form.scopeOfWork,
+        projectId: deal.project_id,
+      })
+    ) {
+      setWonDialogError(null);
+      setWonDialogOpen(true);
+      return;
+    }
+
     setMissingFields([]);
     setMovingNext(true);
     try {
@@ -255,7 +274,12 @@ export function DealQualificationSheet({
         stage: nextStage,
       });
       onOpenChange(false);
-      onSaved(`Saved and moved deal to "${nextStage}".`, updated);
+      onSaved(
+        updated.project
+          ? formatWonProjectMessage(updated.project)
+          : `Saved and moved deal to "${nextStage}".`,
+        updated,
+      );
     } catch (err) {
       const fieldErr = extractScopeError(err);
       if (fieldErr) setScopeFieldError(fieldErr);
@@ -263,6 +287,36 @@ export function DealQualificationSheet({
         fieldErr ||
           getApiErrorMessage(err, "Failed to move deal to the next step."),
       );
+    } finally {
+      setMovingNext(false);
+    }
+  };
+
+  const handleConfirmWon = async (selectedScope: string[]) => {
+    if (busy || !nextStage) return;
+    setWonDialogError(null);
+    setScopeFieldError(null);
+    setMovingNext(true);
+    try {
+      const payload = buildPayload();
+      const updated = await dealsApi.update(deal.id, {
+        ...payload,
+        scope_of_work: selectedScope,
+        stage: nextStage,
+      });
+      setWonDialogOpen(false);
+      onOpenChange(false);
+      onSaved(
+        updated.project
+          ? formatWonProjectMessage(updated.project)
+          : `Saved and moved deal to "${nextStage}".`,
+        updated,
+      );
+    } catch (err) {
+      const message =
+        extractScopeError(err) ||
+        getApiErrorMessage(err, "Failed to mark deal as won.");
+      setWonDialogError(message);
     } finally {
       setMovingNext(false);
     }
@@ -481,64 +535,18 @@ export function DealQualificationSheet({
                 )}
             </div>
 
-            {scopeOptionsLoading && (
-              <div className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Loading scope options…
-              </div>
-            )}
-
-            {!scopeOptionsLoading && scopeOptionsError && (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
-                <AlertTitle>Could not load scope options</AlertTitle>
-                <AlertDescription className="space-y-2">
-                  <p>
-                    {scopeOptionsError} Saving will keep this deal&apos;s
-                    existing scope of work unchanged.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void reloadScopeOptions()}
-                    disabled={busy}
-                  >
-                    Retry
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            )}
-
-            {!scopeOptionsLoading &&
-              !scopeOptionsError &&
-              scopeOptionsLoaded && (
-                <div className="grid grid-cols-1 gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
-                  {scopeOptions.map((option) => {
-                    const id = `qualification-scope-${option.value
-                      .toLowerCase()
-                      .replace(/[^a-z0-9]+/g, "-")}`;
-                    const checked = form.scopeOfWork.includes(option.value);
-                    return (
-                      <label
-                        key={option.value}
-                        htmlFor={id}
-                        className="flex min-w-0 cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted/60"
-                      >
-                        <Checkbox
-                          id={id}
-                          checked={checked}
-                          disabled={busy}
-                          onCheckedChange={(next) =>
-                            toggleScopeOption(option.value, Boolean(next))
-                          }
-                        />
-                        <span className="truncate">{option.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
+            <ScopeOfWorkChecklist
+              options={scopeOptions}
+              loading={scopeOptionsLoading}
+              error={scopeOptionsError}
+              loaded={scopeOptionsLoaded}
+              selected={form.scopeOfWork}
+              disabled={busy}
+              idPrefix="qualification-scope"
+              errorSuffix="Saving will keep this deal's existing scope of work unchanged."
+              onToggle={toggleScopeOption}
+              onRetry={reloadScopeOptions}
+            />
 
             {scopeFieldError && (
               <p className="text-xs text-destructive" role="alert">
@@ -588,6 +596,17 @@ export function DealQualificationSheet({
           </div>
         </SheetFooter>
       </SheetContent>
+      <WonScopeDialog
+        open={wonDialogOpen}
+        dealTitle={deal.title}
+        submitting={movingNext}
+        error={wonDialogError}
+        onCancel={() => {
+          setWonDialogOpen(false);
+          setWonDialogError(null);
+        }}
+        onConfirm={(selectedScope) => void handleConfirmWon(selectedScope)}
+      />
     </Sheet>
   );
 }

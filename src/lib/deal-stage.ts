@@ -101,3 +101,45 @@ export function validateLostReason(reason: string): LostReasonValidationResult {
   }
   return { valid: true, trimmed };
 }
+
+export interface WonTransitionCheckInput {
+  previousStage?: string | null;
+  previousStatus?: string | null;
+  nextStage?: string | null;
+  nextStatus?: string | null;
+  scopeOfWork?: readonly string[] | null;
+  projectId?: number | null;
+}
+
+/**
+ * Returns true when a deal is transitioning from non-won to won, has no
+ * linked project yet, and has no scope of work selected.
+ */
+export function needsScopeForWonTransition(
+  input: WonTransitionCheckInput,
+): boolean {
+  const wasWon = isWonDealState(input.previousStage, input.previousStatus);
+  const willBeWon = isWonDealState(input.nextStage, input.nextStatus);
+  if (!willBeWon || wasWon) return false;
+  if (input.projectId != null) return false;
+
+  const hasScope =
+    Array.isArray(input.scopeOfWork) &&
+    input.scopeOfWork.some(
+      (item) => typeof item === "string" && item.trim().length > 0,
+    );
+  return !hasScope;
+}
+
+export function formatWonProjectMessage(project: {
+  project_name: string;
+  status: string;
+  created: boolean;
+}): string {
+  const label = project.project_name?.trim() || "Project";
+  const statusPart = project.status?.trim() ? ` (${project.status.trim()})` : "";
+  if (project.created) {
+    return `Created project "${label}"${statusPart}.`;
+  }
+  return `Linked to existing project "${label}"${statusPart}.`;
+}
