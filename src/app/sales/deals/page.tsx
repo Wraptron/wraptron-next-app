@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   dealsApi,
+  getApiErrorMessage,
   salesStagesApi,
   type Deal,
+  type DealProjectSummary,
   type SalesStage,
 } from "@/lib/api";
 import { usePageTitle } from "@/contexts/page-title-context";
@@ -47,8 +49,15 @@ import {
 import { DealFormSheet } from "@/components/deal-form-sheet";
 import { DealImportSheet } from "@/components/deal-import-sheet";
 import { LostReasonDialog } from "@/components/lost-reason-dialog";
-import { isLostDealStage, isLostDealState } from "@/lib/deal-stage";
-import { RefreshCw, Edit, Trash2, FileDown } from "lucide-react";
+import { WonProjectBanner } from "@/components/won-project-banner";
+import { WonScopeDialog } from "@/components/won-scope-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  isLostDealStage,
+  isLostDealState,
+  needsScopeForWonTransition,
+} from "@/lib/deal-stage";
+import { RefreshCw, Edit, Trash2, FileDown, AlertCircle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageShell } from "@/components/page-shell";
 import {
@@ -477,6 +486,16 @@ export default function DealsPage() {
   } | null>(null);
   const [lostMoveSubmitting, setLostMoveSubmitting] = useState(false);
   const [lostMoveError, setLostMoveError] = useState<string | null>(null);
+  const [pendingWonMove, setPendingWonMove] = useState<{
+    deal: Deal;
+    newStage: string;
+  } | null>(null);
+  const [wonMoveSubmitting, setWonMoveSubmitting] = useState(false);
+  const [wonMoveError, setWonMoveError] = useState<string | null>(null);
+  const [wonProjectBanner, setWonProjectBanner] =
+    useState<DealProjectSummary | null>(null);
+  const [moveErrorBanner, setMoveErrorBanner] = useState<string | null>(null);
+  const inFlightDealIdsRef = useRef<Set<number>>(new Set());
 
   const defaultStageNames = [
     "new lead",
@@ -659,12 +678,15 @@ export default function DealsPage() {
     const deal = dealById.get(Number(item.id));
     if (!deal) return;
     if (toColumnId === "other") return;
+    if (inFlightDealIdsRef.current.has(deal.id)) return;
 
     const stageMatch = stagesSorted.find(
       (s) => s.name.toLowerCase() === toColumnId.toLowerCase(),
     );
     const newStage = stageMatch?.name ?? toColumnId;
     if (newStage.toLowerCase() === deal.stage?.toLowerCase()) return;
+
+    setMoveErrorBanner(null);
 
     const wasLost = isLostDealState(deal.stage, deal.status);
     if (!wasLost && isLostDealStage(newStage)) {
@@ -673,7 +695,22 @@ export default function DealsPage() {
       return;
     }
 
+    if (
+      needsScopeForWonTransition({
+        previousStage: deal.stage,
+        previousStatus: deal.status,
+        nextStage: newStage,
+        scopeOfWork: deal.scope_of_work,
+        projectId: deal.project_id,
+      })
+    ) {
+      setWonMoveError(null);
+      setPendingWonMove({ deal, newStage });
+      return;
+    }
+
     const oldStage = deal.stage;
+    inFlightDealIdsRef.current.add(deal.id);
     setDeals((prev) =>
       prev.map((d) => (d.id === deal.id ? { ...d, stage: newStage } : d)),
     );
@@ -686,11 +723,57 @@ export default function DealsPage() {
       setDeals((prev) =>
         prev.map((d) => (d.id === deal.id ? { ...d, ...updated } : d)),
       );
+      if (updated.project) {
+        setWonProjectBanner(updated.project);
+      }
     } catch (err) {
       setDeals((prev) =>
         prev.map((d) => (d.id === deal.id ? { ...d, stage: oldStage } : d)),
       );
+      setMoveErrorBanner(
+        getApiErrorMessage(err, "Failed to update deal stage."),
+      );
       console.error("Failed to update deal stage", err);
+    } finally {
+      inFlightDealIdsRef.current.delete(deal.id);
+    }
+  };
+
+  const handleCancelWonMove = () => {
+    setPendingWonMove(null);
+    setWonMoveError(null);
+    // Force Kanban board to re-sync from unchanged deal stages so the card returns to its original column.
+    setDeals((prev) => [...prev]);
+  };
+
+  const handleConfirmWonMove = async (selectedScope: string[]) => {
+    if (!pendingWonMove || wonMoveSubmitting) return;
+    const { deal, newStage } = pendingWonMove;
+    if (inFlightDealIdsRef.current.has(deal.id)) return;
+    inFlightDealIdsRef.current.add(deal.id);
+    setWonMoveSubmitting(true);
+    setWonMoveError(null);
+    setMoveErrorBanner(null);
+    try {
+      const updated = await dealsApi.update(Number(deal.id), {
+        stage: newStage,
+        scope_of_work: selectedScope,
+      });
+      void mutateResource("/api/deals");
+      setDeals((prev) =>
+        prev.map((d) => (d.id === deal.id ? { ...d, ...updated } : d)),
+      );
+      if (updated.project) {
+        setWonProjectBanner(updated.project);
+      }
+      setPendingWonMove(null);
+    } catch (err) {
+      const message = getApiErrorMessage(err, "Failed to mark deal as won.");
+      setWonMoveError(message);
+      setDeals((prev) => [...prev]);
+    } finally {
+      inFlightDealIdsRef.current.delete(deal.id);
+      setWonMoveSubmitting(false);
     }
   };
 
@@ -826,9 +909,12 @@ export default function DealsPage() {
     }
   };
 
-  const handleFormSuccess = () => {
+  const handleFormSuccess = (savedDeal?: Deal) => {
     setSheetOpen(false);
     setEditingDeal(undefined);
+    if (savedDeal?.project) {
+      setWonProjectBanner(savedDeal.project);
+    }
     fetchDeals();
   };
 
@@ -936,6 +1022,32 @@ export default function DealsPage() {
         </DialogContent>
       </Dialog>
 
+      {wonProjectBanner && (
+        <WonProjectBanner
+          project={wonProjectBanner}
+          onDismiss={() => setWonProjectBanner(null)}
+        />
+      )}
+
+      {moveErrorBanner && (
+        <Alert variant="destructive" className="mb-4 shrink-0">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span>{moveErrorBanner}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 shrink-0 self-end sm:self-auto"
+              aria-label="Dismiss error"
+              onClick={() => setMoveErrorBanner(null)}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {error && (
         <div className="shrink-0 py-8 text-center text-destructive">
           {error}
@@ -980,6 +1092,15 @@ export default function DealsPage() {
         error={lostMoveError}
         onCancel={handleCancelLostMove}
         onConfirm={handleConfirmLostMove}
+      />
+
+      <WonScopeDialog
+        open={Boolean(pendingWonMove)}
+        dealTitle={pendingWonMove ? dealDisplayTitle(pendingWonMove.deal) : undefined}
+        submitting={wonMoveSubmitting}
+        error={wonMoveError}
+        onCancel={handleCancelWonMove}
+        onConfirm={handleConfirmWonMove}
       />
 
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

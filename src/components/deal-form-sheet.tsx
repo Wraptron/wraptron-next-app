@@ -43,12 +43,28 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Loader2, ChevronsUpDown, Plus, X } from "lucide-react";
-import { dealsApi, contactsApi, companiesApi, type Deal, type CreateDealInput, type CreateContactInput, type CreateCompanyInput, type Contact, type Company } from "@/lib/api";
+import {
+  dealsApi,
+  contactsApi,
+  companiesApi,
+  getApiErrorMessage,
+  type Deal,
+  type CreateDealInput,
+  type CreateContactInput,
+  type CreateCompanyInput,
+  type Contact,
+  type Company,
+} from "@/lib/api";
 import { useCurrency } from "@/contexts/currency-context";
 import { usePermission } from "@/hooks/use-permission";
 import { DEFAULT_DEAL_STAGES, useSalesStages } from "@/hooks/use-sales-stages";
 import { LostReasonDialog } from "@/components/lost-reason-dialog";
-import { isLostDealStage, isLostDealState } from "@/lib/deal-stage";
+import { WonScopeDialog } from "@/components/won-scope-dialog";
+import {
+  isLostDealStage,
+  isLostDealState,
+  needsScopeForWonTransition,
+} from "@/lib/deal-stage";
 
 const MAIN_CONTENT_PORTAL_ID = "main-content-portal";
 const DEAL_FORM_ID = "deal-form-sheet-form";
@@ -56,7 +72,7 @@ const DEAL_FORM_ID = "deal-form-sheet-form";
 export interface DealFormSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSuccess: () => void;
+  onSuccess: (savedDeal?: Deal) => void;
   deal?: Deal | null;
 }
 
@@ -83,6 +99,9 @@ export function DealFormSheet({
   const [pendingLostPayload, setPendingLostPayload] =
     useState<CreateDealInput | null>(null);
   const [lostDialogError, setLostDialogError] = useState<string | null>(null);
+  const [pendingWonPayload, setPendingWonPayload] =
+    useState<CreateDealInput | null>(null);
+  const [wonDialogError, setWonDialogError] = useState<string | null>(null);
   const [formData, setFormData] = useState(initialFormState);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -210,23 +229,28 @@ export function DealFormSheet({
   };
 
   const saveDeal = async (payload: CreateDealInput) => {
+    if (loading) return;
     setLoading(true);
     setLostDialogError(null);
+    setWonDialogError(null);
     try {
-      if (deal) {
-        await dealsApi.update(deal.id, payload);
-      } else {
-        await dealsApi.create(payload);
-      }
+      const saved = deal
+        ? await dealsApi.update(deal.id, payload)
+        : await dealsApi.create(payload);
       setPendingLostPayload(null);
+      setPendingWonPayload(null);
       handleOpenChange(false);
-      onSuccess();
+      onSuccess(saved);
     } catch (err) {
       console.error("Failed to save deal:", err);
-      const message =
-        err instanceof Error ? err.message : "Failed to save deal. Please try again.";
+      const message = getApiErrorMessage(
+        err,
+        "Failed to save deal. Please try again.",
+      );
       if (pendingLostPayload) {
         setLostDialogError(message);
+      } else if (pendingWonPayload) {
+        setWonDialogError(message);
       } else {
         alert(message);
       }
@@ -237,6 +261,7 @@ export function DealFormSheet({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     const primaryContactId = formData.contact_ids[0];
     const nextStage = formData.stage || "New Lead";
     const payload: CreateDealInput = {
@@ -256,6 +281,20 @@ export function DealFormSheet({
     if (!wasLost && isLostDealStage(nextStage)) {
       setLostDialogError(null);
       setPendingLostPayload(payload);
+      return;
+    }
+
+    if (
+      needsScopeForWonTransition({
+        previousStage: deal?.stage,
+        previousStatus: deal?.status,
+        nextStage,
+        scopeOfWork: deal?.scope_of_work,
+        projectId: deal?.project_id,
+      })
+    ) {
+      setWonDialogError(null);
+      setPendingWonPayload(payload);
       return;
     }
 
@@ -726,6 +765,23 @@ export function DealFormSheet({
           onConfirm={(trimmedReason) => {
             if (!pendingLostPayload) return;
             void saveDeal({ ...pendingLostPayload, lost_reason: trimmedReason });
+          }}
+        />
+        <WonScopeDialog
+          open={Boolean(pendingWonPayload)}
+          dealTitle={pendingWonPayload?.title}
+          submitting={loading}
+          error={wonDialogError}
+          onCancel={() => {
+            setPendingWonPayload(null);
+            setWonDialogError(null);
+          }}
+          onConfirm={(selectedScope) => {
+            if (!pendingWonPayload) return;
+            void saveDeal({
+              ...pendingWonPayload,
+              scope_of_work: selectedScope,
+            });
           }}
         />
       </SheetContent>

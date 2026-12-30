@@ -60,20 +60,22 @@ export const getStatusColor = (status?: string) => {
 export interface ProjectCardProps {
   project: Project;
   showSponsor?: boolean;
+  fromSupport?: boolean;
 }
 
 export const ProjectCard = ({
   project,
   showSponsor = false,
+  fromSupport = false,
 }: ProjectCardProps) => {
   const managerName = formatProjectManager(project);
   const sponsorName = showSponsor ? formatProjectSponsor(project) : "";
+  const href = fromSupport
+    ? `/projects/${project.id.toString()}?from=support`
+    : `/projects/${project.id.toString()}`;
 
   return (
-    <Link
-      href={`/projects/${project.id.toString()}`}
-      className="group block h-full no-underline"
-    >
+    <Link href={href} className="group block h-full no-underline">
       <Card className="h-full gap-4 py-4 hover:shadow-md transition-shadow">
         <CardHeader className="flex flex-col gap-1.5 space-y-0 px-4 pb-0">
           <CardTitle

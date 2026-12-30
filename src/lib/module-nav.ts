@@ -773,12 +773,22 @@ export function resolveActiveNavItem(
   searchSection: string | null,
   context: ModuleContextFlags,
   menuItems: MenuItem[],
+  searchFrom?: string | null,
 ): ActiveNavResolution {
   if (!pathname) {
     return { activeItemId: "", expandedParentId: null };
   }
 
   if (context.isProjectsPage) {
+    if (
+      searchFrom === "support" &&
+      menuItems.some((item) => item.id === "projects-support")
+    ) {
+      return {
+        activeItemId: "projects-support",
+        expandedParentId: null,
+      };
+    }
     const found = matchByLongestHref(pathname, menuItems);
     return {
       activeItemId: found?.id ?? "projects-dashboard",
