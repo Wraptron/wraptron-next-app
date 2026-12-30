@@ -22,18 +22,17 @@ import {
 } from "@/components/ui/dialog";
 import { Check, CheckSquare, Loader2, Phone, StickyNote, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CreateTaskSheet } from "@/components/create-task-sheet";
+import {
+  formatActivityDateTimeIst,
+  formatIstDateTimeInput,
+  resolveActivityDateForSave,
+} from "@/lib/activity-date";
 
 type DialogKind = "task" | "call" | "note" | null;
 
 function formatWhen(iso: string) {
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-  } catch {
-    return iso;
-  }
+  return formatActivityDateTimeIst(iso);
 }
 
 function typeIcon(type: DealActivity["type"]) {
@@ -85,10 +84,14 @@ export function DealActivities({ deal }: { deal: Deal }) {
   const [taskTitle, setTaskTitle] = useState("");
   const [taskNotes, setTaskNotes] = useState("");
   const [taskDue, setTaskDue] = useState("");
+  const [taskCompleted, setTaskCompleted] = useState(false);
   const [callSummary, setCallSummary] = useState("");
   const [callOutcome, setCallOutcome] = useState("");
   const [callDuration, setCallDuration] = useState("");
   const [noteText, setNoteText] = useState("");
+  const [activityDate, setActivityDate] = useState("");
+  const [activityDateDirty, setActivityDateDirty] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -112,10 +115,23 @@ export function DealActivities({ deal }: { deal: Deal }) {
     setTaskTitle("");
     setTaskNotes("");
     setTaskDue("");
+    setTaskCompleted(false);
     setCallSummary("");
     setCallOutcome("");
     setCallDuration("");
     setNoteText("");
+    setActivityDate("");
+    setActivityDateDirty(false);
+    setDialogError(null);
+  };
+
+  const openDialog = (kind: DialogKind) => {
+    setDialogError(null);
+    if (kind === "call" || kind === "note") {
+      setActivityDate(formatIstDateTimeInput(new Date()));
+      setActivityDateDirty(false);
+    }
+    setDialog(kind);
   };
 
   const closeDialog = () => {
@@ -126,12 +142,15 @@ export function DealActivities({ deal }: { deal: Deal }) {
   const submit = async (payload: CreateDealActivityInput) => {
     setSaving(true);
     setError(null);
+    setDialogError(null);
     try {
       await dealActivitiesApi.create(deal.id, payload);
       closeDialog();
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save activity");
+      setDialogError(
+        e instanceof Error ? e.message : "Failed to save activity",
+      );
     } finally {
       setSaving(false);
     }
@@ -143,28 +162,48 @@ export function DealActivities({ deal }: { deal: Deal }) {
       subject: taskTitle.trim() || "Follow up",
       description: taskNotes.trim() || undefined,
       due_date: taskDue ? new Date(taskDue).toISOString() : undefined,
-      status: "scheduled",
+      status: taskCompleted ? "completed" : "scheduled",
       contact_id: deal.contact_id,
     });
 
-  const addCall = () =>
-    submit({
+  const addCall = () => {
+    const resolved = resolveActivityDateForSave(
+      activityDate,
+      activityDateDirty,
+    );
+    if (!resolved.ok) {
+      setDialogError(resolved.error);
+      return;
+    }
+    return submit({
       type: "call",
       subject: callSummary.trim() || "Call",
       description: callOutcome.trim() || undefined,
       duration_minutes: callDuration ? parseInt(callDuration, 10) : undefined,
+      activity_date: resolved.iso,
       status: "completed",
       contact_id: deal.contact_id,
     });
+  };
 
-  const addNote = () =>
-    submit({
+  const addNote = () => {
+    const resolved = resolveActivityDateForSave(
+      activityDate,
+      activityDateDirty,
+    );
+    if (!resolved.ok) {
+      setDialogError(resolved.error);
+      return;
+    }
+    return submit({
       type: "note",
       subject: "Deal note",
       description: noteText.trim() || undefined,
+      activity_date: resolved.iso,
       status: "completed",
       contact_id: deal.contact_id,
     });
+  };
 
   const toggleTaskDone = async (activity: DealActivity) => {
     try {
@@ -193,15 +232,15 @@ export function DealActivities({ deal }: { deal: Deal }) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="text-lg">Activities</CardTitle>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => setDialog("call")}>
+            <Button variant="outline" size="sm" onClick={() => openDialog("call")}>
               <Phone className="mr-1.5 h-4 w-4" />
               Log call
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setDialog("task")}>
+            <Button variant="outline" size="sm" onClick={() => openDialog("task")}>
               <CheckSquare className="mr-1.5 h-4 w-4" />
               Add task
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setDialog("note")}>
+            <Button variant="outline" size="sm" onClick={() => openDialog("note")}>
               <StickyNote className="mr-1.5 h-4 w-4" />
               Add note
             </Button>
@@ -304,50 +343,24 @@ export function DealActivities({ deal }: { deal: Deal }) {
         )}
       </CardContent>
 
-      <Dialog open={dialog === "task"} onOpenChange={(o) => !o && closeDialog()}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Add task activity</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="deal-task-title">Title</Label>
-              <Input
-                id="deal-task-title"
-                value={taskTitle}
-                onChange={(e) => setTaskTitle(e.target.value)}
-                placeholder="e.g. Share proposal"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="deal-task-notes">Notes</Label>
-              <Textarea
-                id="deal-task-notes"
-                rows={3}
-                value={taskNotes}
-                onChange={(e) => setTaskNotes(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="deal-task-due">Due date</Label>
-              <Input
-                id="deal-task-due"
-                type="datetime-local"
-                value={taskDue}
-                onChange={(e) => setTaskDue(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={closeDialog} disabled={saving}>
-              Cancel
-            </Button>
-            <Button onClick={addTask} disabled={saving}>
-              {saving ? "Saving…" : "Create task"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CreateTaskSheet
+        open={dialog === "task"}
+        onOpenChange={(o) => !o && closeDialog()}
+        idPrefix="deal"
+        relatedToLabel={deal.title || `Deal #${deal.id}`}
+        taskName={taskTitle}
+        onTaskNameChange={setTaskTitle}
+        dueDate={taskDue}
+        onDueDateChange={setTaskDue}
+        description={taskNotes}
+        onDescriptionChange={setTaskNotes}
+        completed={taskCompleted}
+        onCompletedChange={setTaskCompleted}
+        saving={saving}
+        error={dialogError}
+        onSave={addTask}
+        onCancel={closeDialog}
+      />
 
       <Dialog open={dialog === "call"} onOpenChange={(o) => !o && closeDialog()}>
         <DialogContent>
@@ -375,6 +388,23 @@ export function DealActivities({ deal }: { deal: Deal }) {
               />
             </div>
             <div className="space-y-2">
+              <Label htmlFor="deal-call-date">Date and time (IST)</Label>
+              <Input
+                id="deal-call-date"
+                type="datetime-local"
+                value={activityDate}
+                max={formatIstDateTimeInput()}
+                onChange={(e) => {
+                  setActivityDate(e.target.value);
+                  setActivityDateDirty(true);
+                  setDialogError(null);
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Asia/Kolkata (IST). Leave unchanged to record the time of saving.
+              </p>
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="deal-call-outcome">Outcome / notes</Label>
               <Textarea
                 id="deal-call-outcome"
@@ -383,6 +413,11 @@ export function DealActivities({ deal }: { deal: Deal }) {
                 onChange={(e) => setCallOutcome(e.target.value)}
               />
             </div>
+            {dialogError ? (
+              <p className="text-sm text-destructive" role="alert">
+                {dialogError}
+              </p>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={closeDialog} disabled={saving}>
@@ -400,15 +435,39 @@ export function DealActivities({ deal }: { deal: Deal }) {
           <DialogHeader>
             <DialogTitle>Add note</DialogTitle>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label htmlFor="deal-note">Note</Label>
-            <Textarea
-              id="deal-note"
-              rows={4}
-              value={noteText}
-              onChange={(e) => setNoteText(e.target.value)}
-              placeholder="Add context for this deal..."
-            />
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="deal-note-date">Date and time (IST)</Label>
+              <Input
+                id="deal-note-date"
+                type="datetime-local"
+                value={activityDate}
+                max={formatIstDateTimeInput()}
+                onChange={(e) => {
+                  setActivityDate(e.target.value);
+                  setActivityDateDirty(true);
+                  setDialogError(null);
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Asia/Kolkata (IST). Leave unchanged to record the time of saving.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="deal-note">Note</Label>
+              <Textarea
+                id="deal-note"
+                rows={4}
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                placeholder="Add context for this deal..."
+              />
+            </div>
+            {dialogError ? (
+              <p className="text-sm text-destructive" role="alert">
+                {dialogError}
+              </p>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={closeDialog} disabled={saving}>

@@ -36,6 +36,12 @@ import {
   Check,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CreateTaskSheet } from "@/components/create-task-sheet";
+import {
+  formatActivityDateTimeIst,
+  formatIstDateTimeInput,
+  resolveActivityDateForSave,
+} from "@/lib/activity-date";
 
 function contactWhatsAppNumber(c: Contact): string | null {
   const raw = (c.mobile || c.phone || "").trim();
@@ -45,14 +51,7 @@ function contactWhatsAppNumber(c: Contact): string | null {
 }
 
 function formatActivityWhen(iso: string) {
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-  } catch {
-    return iso;
-  }
+  return formatActivityDateTimeIst(iso);
 }
 
 function activityTypeLabel(type: ContactActivity["type"]) {
@@ -105,6 +104,7 @@ export function ContactActivities({ contact }: { contact: Contact }) {
   const [taskSubject, setTaskSubject] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
   const [taskDueDate, setTaskDueDate] = useState("");
+  const [taskCompleted, setTaskCompleted] = useState(false);
 
   const [callSubject, setCallSubject] = useState("");
   const [callOutcome, setCallOutcome] = useState("");
@@ -112,6 +112,9 @@ export function ContactActivities({ contact }: { contact: Contact }) {
   const [callNotes, setCallNotes] = useState("");
 
   const [whatsappMessage, setWhatsappMessage] = useState("");
+  const [activityDate, setActivityDate] = useState("");
+  const [activityDateDirty, setActivityDateDirty] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -135,11 +138,24 @@ export function ContactActivities({ contact }: { contact: Contact }) {
     setTaskSubject("");
     setTaskDescription("");
     setTaskDueDate("");
+    setTaskCompleted(false);
     setCallSubject("");
     setCallOutcome("");
     setCallDuration("");
     setCallNotes("");
     setWhatsappMessage("");
+    setActivityDate("");
+    setActivityDateDirty(false);
+    setDialogError(null);
+  };
+
+  const openDialog = (kind: DialogKind) => {
+    setDialogError(null);
+    if (kind === "call" || kind === "whatsapp") {
+      setActivityDate(formatIstDateTimeInput(new Date()));
+      setActivityDateDirty(false);
+    }
+    setDialog(kind);
   };
 
   const closeDialog = () => {
@@ -147,15 +163,22 @@ export function ContactActivities({ contact }: { contact: Contact }) {
     resetForms();
   };
 
-  const submitActivity = async (payload: CreateContactActivityInput) => {
+  const submitActivity = async (
+    payload: CreateContactActivityInput,
+  ): Promise<boolean> => {
     setSaving(true);
     setError(null);
+    setDialogError(null);
     try {
       await contactActivitiesApi.create(contact.id, payload);
       closeDialog();
       await load();
+      return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save activity");
+      setDialogError(
+        e instanceof Error ? e.message : "Failed to save activity",
+      );
+      return false;
     } finally {
       setSaving(false);
     }
@@ -167,33 +190,73 @@ export function ContactActivities({ contact }: { contact: Contact }) {
       subject: taskSubject.trim() || "Follow up",
       description: taskDescription.trim() || undefined,
       due_date: taskDueDate ? new Date(taskDueDate).toISOString() : undefined,
-      status: "scheduled",
+      status: taskCompleted ? "completed" : "scheduled",
     });
 
-  const handleLogCall = () =>
-    submitActivity({
+  const handleLogCall = () => {
+    const resolved = resolveActivityDateForSave(
+      activityDate,
+      activityDateDirty,
+    );
+    if (!resolved.ok) {
+      setDialogError(resolved.error);
+      return;
+    }
+    return submitActivity({
       type: "call",
       subject: callSubject.trim() || "Phone call",
       description: callNotes.trim() || undefined,
       outcome: callOutcome.trim() || undefined,
       duration_minutes: callDuration ? parseInt(callDuration, 10) : undefined,
+      activity_date: resolved.iso,
       status: "completed",
     });
+  };
 
   const handleWhatsApp = async () => {
     const digits = contactWhatsAppNumber(contact);
     if (!digits) {
-      setError("This contact has no phone number for WhatsApp.");
+      setDialogError("This contact has no phone number for WhatsApp.");
       return;
     }
-    await submitActivity({
+    const resolved = resolveActivityDateForSave(
+      activityDate,
+      activityDateDirty,
+    );
+    if (!resolved.ok) {
+      setDialogError(resolved.error);
+      return;
+    }
+
+    const messageText = whatsappMessage.trim();
+    const url = `https://wa.me/${digits}?text=${encodeURIComponent(messageText)}`;
+    // Open synchronously inside the click gesture so desktop/mobile browsers
+    // do not block the popup after awaiting the API request.
+    const waWindow = window.open("about:blank", "_blank");
+    if (waWindow) {
+      waWindow.opener = null;
+    }
+
+    const saved = await submitActivity({
       type: "whatsapp",
       subject: "WhatsApp message",
-      description: whatsappMessage.trim() || undefined,
+      description: messageText || undefined,
+      activity_date: resolved.iso,
       status: "completed",
     });
-    const url = `https://wa.me/${digits}?text=${encodeURIComponent(whatsappMessage.trim())}`;
-    window.open(url, "_blank", "noopener,noreferrer");
+
+    if (!saved) {
+      if (waWindow && !waWindow.closed) {
+        waWindow.close();
+      }
+      return;
+    }
+
+    if (waWindow && !waWindow.closed) {
+      waWindow.location.href = url;
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
   };
 
   const toggleTaskComplete = async (activity: ContactActivity) => {
@@ -220,6 +283,9 @@ export function ContactActivities({ contact }: { contact: Contact }) {
   };
 
   const waDigits = contactWhatsAppNumber(contact);
+  const contactDisplayName =
+    [contact.first_name, contact.last_name].filter(Boolean).join(" ").trim() ||
+    `Contact #${contact.id}`;
 
   return (
     <Card>
@@ -231,7 +297,7 @@ export function ContactActivities({ contact }: { contact: Contact }) {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setDialog("call")}
+              onClick={() => openDialog("call")}
             >
               <Phone className="h-4 w-4 mr-1.5" />
               Log call
@@ -240,7 +306,7 @@ export function ContactActivities({ contact }: { contact: Contact }) {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setDialog("task")}
+              onClick={() => openDialog("task")}
             >
               <CheckSquare className="h-4 w-4 mr-1.5" />
               Add task
@@ -255,7 +321,7 @@ export function ContactActivities({ contact }: { contact: Contact }) {
                   ? "Log message and open WhatsApp"
                   : "Add a mobile or phone number first"
               }
-              onClick={() => setDialog("whatsapp")}
+              onClick={() => openDialog("whatsapp")}
             >
               <MessageCircle className="h-4 w-4 mr-1.5" />
               WhatsApp
@@ -370,50 +436,24 @@ export function ContactActivities({ contact }: { contact: Contact }) {
         )}
       </CardContent>
 
-      <Dialog open={dialog === "task"} onOpenChange={(o) => !o && closeDialog()}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Add task</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="task-subject">Title</Label>
-              <Input
-                id="task-subject"
-                placeholder="e.g. Send proposal"
-                value={taskSubject}
-                onChange={(e) => setTaskSubject(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="task-desc">Notes</Label>
-              <Textarea
-                id="task-desc"
-                rows={3}
-                value={taskDescription}
-                onChange={(e) => setTaskDescription(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="task-due">Due date</Label>
-              <Input
-                id="task-due"
-                type="datetime-local"
-                value={taskDueDate}
-                onChange={(e) => setTaskDueDate(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={closeDialog} disabled={saving}>
-              Cancel
-            </Button>
-            <Button onClick={handleCreateTask} disabled={saving}>
-              {saving ? "Saving…" : "Create task"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CreateTaskSheet
+        open={dialog === "task"}
+        onOpenChange={(o) => !o && closeDialog()}
+        idPrefix="contact"
+        relatedToLabel={contactDisplayName}
+        taskName={taskSubject}
+        onTaskNameChange={setTaskSubject}
+        dueDate={taskDueDate}
+        onDueDateChange={setTaskDueDate}
+        description={taskDescription}
+        onDescriptionChange={setTaskDescription}
+        completed={taskCompleted}
+        onCompletedChange={setTaskCompleted}
+        saving={saving}
+        error={dialogError}
+        onSave={handleCreateTask}
+        onCancel={closeDialog}
+      />
 
       <Dialog open={dialog === "call"} onOpenChange={(o) => !o && closeDialog()}>
         <DialogContent>
@@ -457,6 +497,23 @@ export function ContactActivities({ contact }: { contact: Contact }) {
               </div>
             </div>
             <div className="space-y-2">
+              <Label htmlFor="call-date">Date and time (IST)</Label>
+              <Input
+                id="call-date"
+                type="datetime-local"
+                value={activityDate}
+                max={formatIstDateTimeInput()}
+                onChange={(e) => {
+                  setActivityDate(e.target.value);
+                  setActivityDateDirty(true);
+                  setDialogError(null);
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Asia/Kolkata (IST). Leave unchanged to record the time of saving.
+              </p>
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="call-notes">Notes</Label>
               <Textarea
                 id="call-notes"
@@ -465,6 +522,11 @@ export function ContactActivities({ contact }: { contact: Contact }) {
                 onChange={(e) => setCallNotes(e.target.value)}
               />
             </div>
+            {dialogError ? (
+              <p className="text-sm text-destructive" role="alert">
+                {dialogError}
+              </p>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={closeDialog} disabled={saving}>
@@ -491,6 +553,23 @@ export function ContactActivities({ contact }: { contact: Contact }) {
               with this contact&apos;s number prefilled.
             </p>
             <div className="space-y-2">
+              <Label htmlFor="wa-date">Date and time (IST)</Label>
+              <Input
+                id="wa-date"
+                type="datetime-local"
+                value={activityDate}
+                max={formatIstDateTimeInput()}
+                onChange={(e) => {
+                  setActivityDate(e.target.value);
+                  setActivityDateDirty(true);
+                  setDialogError(null);
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Asia/Kolkata (IST). Leave unchanged to record the time of saving.
+              </p>
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="wa-message">Message</Label>
               <Textarea
                 id="wa-message"
@@ -500,6 +579,11 @@ export function ContactActivities({ contact }: { contact: Contact }) {
                 onChange={(e) => setWhatsappMessage(e.target.value)}
               />
             </div>
+            {dialogError ? (
+              <p className="text-sm text-destructive" role="alert">
+                {dialogError}
+              </p>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={closeDialog} disabled={saving}>
