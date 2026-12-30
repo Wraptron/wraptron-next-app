@@ -31,6 +31,7 @@ import {
   StickyNote,
 } from "lucide-react";
 import { statusBadgeClass } from "@/lib/status-colors";
+import { formatActivityDateTimeIst } from "@/lib/activity-date";
 
 const KANBAN_COLUMNS: CollectionKanbanColumn[] = [
   { id: "scheduled", label: "Scheduled" },
@@ -42,12 +43,7 @@ const KANBAN_COLUMNS: CollectionKanbanColumn[] = [
 const KANBAN_COLUMN_IDS = new Set(KANBAN_COLUMNS.map((c) => c.id));
 
 function formatDateTime(value?: string) {
-  if (!value) return "—";
-  try {
-    return new Date(value).toLocaleString();
-  } catch {
-    return value;
-  }
+  return formatActivityDateTimeIst(value);
 }
 
 function activityToItem(a: SalesActivity): CollectionItem {
