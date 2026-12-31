@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiFieldErrors, invoicesApi, type Invoice } from "@/lib/api";
 import {
+  invoiceDisplayNumber,
   isValidVoidReason,
   VOID_REASON_MAX,
   VOID_REASON_MIN,
@@ -56,7 +57,7 @@ export function InvoiceDeleteDialog({
         <DialogHeader>
           <DialogTitle>Delete invoice</DialogTitle>
           <DialogDescription>
-            Are you sure you want to delete {invoice?.invoice_number}? This action
+            Are you sure you want to delete {invoiceDisplayNumber(invoice)}? This action
             cannot be undone.
           </DialogDescription>
         </DialogHeader>
@@ -163,7 +164,7 @@ export function InvoiceVoidDialog({
     <Dialog open={open} onOpenChange={(next) => !voiding && onOpenChange(next)}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Void {invoice?.invoice_number}</DialogTitle>
+          <DialogTitle>Void {invoiceDisplayNumber(invoice)}</DialogTitle>
           <DialogDescription>
             The invoice keeps its number and amounts but no longer counts as
             revenue or money owed. A linked quote can be converted again. This

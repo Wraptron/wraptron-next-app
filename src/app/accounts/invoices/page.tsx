@@ -10,9 +10,11 @@ import { usePermission } from "@/hooks/use-permission";
 import { invoiceLockState, invoicesApi, type Invoice } from "@/lib/api";
 import {
   getInvoiceActionState,
+  invoiceDisplayNumber,
   invoiceStatusKey,
   type InvoicePermissionFlags,
 } from "@/lib/invoice-actions";
+import { InvoiceEmailBadge } from "@/components/invoice-email-badge";
 import {
   InvoiceDeleteDialog,
   InvoiceVoidDialog,
@@ -61,7 +63,7 @@ import {
 
 const STATUS_FILTER_OPTIONS = [
   { value: "draft", label: "Draft" },
-  { value: "sent", label: "Sent" },
+  { value: "sent", label: "Issued" },
   { value: "partially_paid", label: "Partially paid" },
   { value: "paid", label: "Paid" },
   { value: "overdue", label: "Overdue" },
@@ -134,6 +136,7 @@ function invoiceDueBucket(invoice: Invoice): string {
 }
 
 function statusBadgeLabel(status: string): string {
+  if (status === "sent") return "Issued";
   return status
     .split("_")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
@@ -209,7 +212,7 @@ function dueBadge(invoice: Invoice) {
 function invoiceToCollectionItem(invoice: Invoice): CollectionItem {
   return {
     id: invoice.id,
-    title: invoice.invoice_number,
+    title: invoiceDisplayNumber(invoice),
     description: invoice.customer_name,
     meta: money(Number(invoice.total || 0)),
   };
@@ -261,6 +264,7 @@ function InvoiceRowActions({
 }) {
   const actions = getInvoiceActionState(invoice, handlers.perms);
   const isSending = handlers.sendingId === invoice.id;
+  const label = invoiceDisplayNumber(invoice);
 
   return (
     <div
@@ -272,7 +276,7 @@ function InvoiceRowActions({
         size="icon-sm"
         className="shrink-0"
         onClick={() => handlers.onView(invoice)}
-        aria-label={`View ${invoice.invoice_number}`}
+        aria-label={`View ${label}`}
         title="View invoice"
       >
         <Eye className="h-4 w-4" />
@@ -283,7 +287,7 @@ function InvoiceRowActions({
           size="icon-sm"
           className="shrink-0"
           onClick={() => handlers.onEdit(invoice)}
-          aria-label={`Edit ${invoice.invoice_number}`}
+          aria-label={`Edit ${label}`}
           title="Edit invoice"
         >
           <Pencil className="h-4 w-4" />
@@ -296,7 +300,7 @@ function InvoiceRowActions({
           className="shrink-0"
           disabled={isSending}
           onClick={() => handlers.onSend(invoice)}
-          aria-label={`${actions.sendLabel} ${invoice.invoice_number}`}
+          aria-label={`${actions.sendLabel} ${label}`}
           title={actions.sendLabel}
         >
           <Mail className="h-4 w-4 text-blue-600" />
@@ -313,7 +317,7 @@ function InvoiceRowActions({
             className="shrink-0 text-destructive hover:text-destructive"
             disabled={actions.voidDisabled}
             onClick={() => handlers.onVoid(invoice)}
-            aria-label={`Void ${invoice.invoice_number}`}
+            aria-label={`Void ${label}`}
           >
             <Ban className="h-4 w-4" />
           </Button>
@@ -325,7 +329,7 @@ function InvoiceRowActions({
           size="icon-sm"
           className="shrink-0 text-red-600 hover:text-red-700"
           onClick={() => handlers.onDelete(invoice)}
-          aria-label={`Delete ${invoice.invoice_number}`}
+          aria-label={`Delete ${label}`}
           title="Delete invoice"
         >
           <Trash2 className="h-4 w-4" />
@@ -335,7 +339,7 @@ function InvoiceRowActions({
         <Button variant="outline" size="icon-sm" className="shrink-0" asChild>
           <Link
             href={`/accounts/invoices/${invoice.id}#payments`}
-            aria-label={`Payment history for ${invoice.invoice_number}`}
+            aria-label={`Payment history for ${label}`}
             title="Payment history"
           >
             <Wallet className="h-4 w-4" />
@@ -346,7 +350,7 @@ function InvoiceRowActions({
         <Button variant="outline" size="icon-sm" className="shrink-0" asChild>
           <Link
             href={`/accounts/payments/new?invoice=${invoice.id}`}
-            aria-label={`Record payment for ${invoice.invoice_number}`}
+            aria-label={`Record payment for ${label}`}
             title="Record payment"
           >
             <Banknote className="h-4 w-4 text-emerald-600" />
@@ -370,12 +374,15 @@ function buildInvoiceColumns(
       header: "Invoice #",
       headerClassName: "w-[136px] min-w-[124px] whitespace-nowrap",
       className: "w-[136px] min-w-[124px] whitespace-nowrap align-middle",
-      sortValue: (item) => byId.get(Number(item.id))?.invoice_number ?? "",
+      sortValue: (item) => {
+        const inv = byId.get(Number(item.id));
+        return inv ? invoiceDisplayNumber(inv) : "";
+      },
       cell: (item) => {
         const inv = byId.get(Number(item.id));
         return (
           <span className="whitespace-nowrap font-mono text-sm font-medium">
-            {inv?.invoice_number ?? "—"}
+            {inv ? invoiceDisplayNumber(inv) : "—"}
           </span>
         );
       },
@@ -414,15 +421,21 @@ function buildInvoiceColumns(
     {
       id: "status",
       header: "Status",
-      headerClassName: "w-[116px] whitespace-nowrap",
-      className: "w-[116px] whitespace-nowrap align-middle",
+      headerClassName: "w-[220px] whitespace-nowrap",
+      className: "w-[220px] whitespace-nowrap align-middle",
       sortValue: (item) => {
         const inv = byId.get(Number(item.id));
         return inv ? (invoiceStatusKey(inv) ?? "") : "";
       },
       cell: (item) => {
         const inv = byId.get(Number(item.id));
-        return inv ? dueBadge(inv) : "—";
+        if (!inv) return "—";
+        return (
+          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+            {dueBadge(inv)}
+            <InvoiceEmailBadge invoice={inv} />
+          </div>
+        );
       },
     },
     {
@@ -492,9 +505,9 @@ function InvoiceCard({
           <div className="min-w-0">
             <CardTitle
               className="truncate font-mono text-base"
-              title={invoice.invoice_number}
+              title={invoiceDisplayNumber(invoice)}
             >
-              {invoice.invoice_number}
+              {invoiceDisplayNumber(invoice)}
             </CardTitle>
             <p
               className="mt-1 truncate text-sm text-muted-foreground"
@@ -503,7 +516,10 @@ function InvoiceCard({
               {invoice.customer_name}
             </p>
           </div>
-          <div className="shrink-0">{dueBadge(invoice)}</div>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            {dueBadge(invoice)}
+            <InvoiceEmailBadge invoice={invoice} />
+          </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -725,11 +741,14 @@ export default function AccountsInvoicesPage() {
                   <div className="flex items-start justify-between gap-2">
                     <h4
                       className="min-w-0 truncate font-mono text-sm font-semibold"
-                      title={inv.invoice_number}
+                      title={invoiceDisplayNumber(inv)}
                     >
-                      {inv.invoice_number}
+                      {invoiceDisplayNumber(inv)}
                     </h4>
-                    <div className="shrink-0">{dueBadge(inv)}</div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {dueBadge(inv)}
+                      <InvoiceEmailBadge invoice={inv} />
+                    </div>
                   </div>
                   <p
                     className="mt-1 truncate text-xs text-muted-foreground"
@@ -964,7 +983,7 @@ export default function AccountsInvoicesPage() {
         onOpenChange={setDeleteOpen}
         onDeleted={async (deletedInvoice) => {
           setSelected(null);
-          setActionMessage(`Deleted ${deletedInvoice.invoice_number}`);
+          setActionMessage(`Deleted ${invoiceDisplayNumber(deletedInvoice)}`);
           void mutateResource("/api/invoices");
           await fetchInvoices();
         }}
@@ -978,7 +997,7 @@ export default function AccountsInvoicesPage() {
         checkPaymentsOnOpen={canReadPayments}
         onVoided={async (updated) => {
           setSelected(null);
-          setActionMessage(`Voided ${updated.invoice_number}`);
+          setActionMessage(`Voided ${invoiceDisplayNumber(updated)}`);
           void mutateResource("/api/invoices");
           await fetchInvoices();
         }}

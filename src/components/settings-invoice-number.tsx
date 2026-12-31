@@ -72,7 +72,7 @@ export function SettingsInvoiceNumber() {
       });
       setStartNumber(String(saved.start_number));
       setMessage(
-        "Invoice number saved. New invoices will continue from this number.",
+        "Invoice number saved. Newly issued invoices will continue from this number.",
       );
     } catch (err) {
       setError(
@@ -91,8 +91,9 @@ export function SettingsInvoiceNumber() {
           Invoice number
         </CardTitle>
         <CardDescription className="mt-2">
-          Set the number new invoices should start from. Later invoices increase
-          from the highest number already used.
+          Set the starting number used when an invoice is issued. Drafts have no
+          number until they are issued, and later invoices increase from the
+          highest number already used.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -114,7 +115,7 @@ export function SettingsInvoiceNumber() {
               />
               <p className="text-sm text-muted-foreground">
                 {preview
-                  ? `The next new invoice will be ${preview} or the next free number after it.`
+                  ? `The next issued invoice will be ${preview} or the next free number after it.`
                   : "Enter the first invoice number to use."}
               </p>
             </div>

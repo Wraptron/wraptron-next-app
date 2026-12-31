@@ -24,6 +24,13 @@ export function isValidVoidReason(reason: string): boolean {
   return trimmed.length >= VOID_REASON_MIN && trimmed.length <= VOID_REASON_MAX;
 }
 
+export function invoiceDisplayNumber(
+  invoice: Pick<Invoice, "invoice_number"> | null | undefined,
+): string {
+  const num = invoice?.invoice_number?.trim();
+  return num ? num : "Draft";
+}
+
 export function invoiceStatusKey(invoice: Pick<Invoice, "status">): string | null {
   const status = invoice.status?.trim().toLowerCase();
   return status || null;
@@ -43,7 +50,9 @@ export interface InvoiceActionState {
   editable: boolean;
   canView: boolean;
   canEdit: boolean;
+  canIssue: boolean;
   canSend: boolean;
+  canPrintPdfShare: boolean;
   sendLabel: string;
   canDelete: boolean;
   canVoid: boolean;
@@ -78,21 +87,27 @@ export function canRecordInvoicePayment(
 
 /** Computes action visibility and disabled reasons matching backend invoice rules. */
 export function getInvoiceActionState(
-  invoice: Pick<Invoice, "imported_from_zoho" | "status" | "balance_due" | "has_live_payments">,
+  invoice: Pick<
+    Invoice,
+    "imported_from_zoho" | "status" | "balance_due" | "has_live_payments" | "last_email_status"
+  >,
   perms: InvoicePermissionFlags,
   options?: { hasLivePayments?: boolean },
 ): InvoiceActionState {
   const lockState = invoiceLockState(invoice);
   const editable = lockState === "draft" || lockState === "zoho";
   const hasLivePayments = Boolean(options?.hasLivePayments ?? invoice.has_live_payments);
+  const canSendEmail = Boolean(perms.canUpdate) && (lockState === "sent" || lockState === "zoho");
 
   return {
     lockState,
     editable,
     canView: perms.canRead ?? true,
     canEdit: Boolean(perms.canUpdate) && editable,
-    canSend: Boolean(perms.canUpdate) && lockState !== "void",
-    sendLabel: lockState === "sent" ? "Resend invoice email" : "Send invoice email",
+    canIssue: Boolean(perms.canUpdate) && lockState === "draft",
+    canSend: canSendEmail,
+    canPrintPdfShare: lockState !== "draft",
+    sendLabel: invoice.last_email_status ? "Resend invoice email" : "Send invoice email",
     canDelete: Boolean(perms.canDelete) && editable,
     canVoid: Boolean(perms.canVoid) && lockState === "sent",
     hasLivePayments,

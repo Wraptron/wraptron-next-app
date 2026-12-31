@@ -3499,7 +3499,9 @@ export type InvoiceEventType =
   | "draft_deleted"
   | "deleted"
   | "payment_recorded"
-  | "payment_voided";
+  | "payment_voided"
+  | "email_sent"
+  | "email_failed";
 
 export interface InvoiceEvent {
   id: number;
@@ -3517,7 +3519,7 @@ export interface Invoice {
   id: number;
   /** Creator; null once that user has been deleted. */
   user_id: number | null;
-  invoice_number: string;
+  invoice_number: string | null;
   customer_name: string;
   customer_address: string;
   customer_gst: string;
@@ -3556,6 +3558,9 @@ export interface Invoice {
   voided_by?: number | null;
   voided_by_name?: string | null;
   void_reason?: string | null;
+  last_email_status?: "sent" | "failed" | null;
+  last_emailed_at?: string | null;
+  last_email_error?: string | null;
   created_at: string;
   updated_at: string;
   items?: InvoiceItem[];
@@ -3909,11 +3914,11 @@ export const quotesApi = {
     idempotencyKey?: string,
   ): Promise<{
     quote: Quote;
-    invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
+    invoice: { id: number; invoice_number: string | null; status?: string; tax_pending?: boolean };
   }> => {
     return fetchApi<{
       quote: Quote;
-      invoice: { id: number; invoice_number: string; status?: string; tax_pending?: boolean };
+      invoice: { id: number; invoice_number: string | null; status?: string; tax_pending?: boolean };
     }>(`/api/quotes/${id}/convert`, {
       method: "POST",
       headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
@@ -4010,11 +4015,19 @@ export const invoicesApi = {
   getEvents: async (id: number): Promise<{ data: InvoiceEvent[] }> => {
     return fetchApi<{ data: InvoiceEvent[] }>(`/api/invoices/${id}/events`);
   },
+  issue: async (
+    id: number,
+  ): Promise<{ id: number; invoice_number: string | null; status: string }> => {
+    return fetchApi<{ id: number; invoice_number: string | null; status: string }>(
+      `/api/invoices/${id}/issue`,
+      { method: "POST" },
+    );
+  },
   updateStatus: async (
     id: number,
     status: Exclude<InvoiceStatus, "void">,
-  ): Promise<{ id: number; invoice_number: string; status: string }> => {
-    return fetchApi<{ id: number; invoice_number: string; status: string }>(
+  ): Promise<{ id: number; invoice_number: string | null; status: string }> => {
+    return fetchApi<{ id: number; invoice_number: string | null; status: string }>(
       `/api/invoices/${id}/status`,
       {
         method: "PUT",
@@ -4022,8 +4035,20 @@ export const invoicesApi = {
       },
     );
   },
-  send: async (id: number): Promise<{ sent_to: string; status: string }> => {
-    return fetchApi<{ sent_to: string; status: string }>(
+  send: async (
+    id: number,
+  ): Promise<{
+    sent_to: string;
+    status: string;
+    last_email_status?: "sent" | "failed";
+    last_emailed_at?: string | null;
+  }> => {
+    return fetchApi<{
+      sent_to: string;
+      status: string;
+      last_email_status?: "sent" | "failed";
+      last_emailed_at?: string | null;
+    }>(
       `/api/invoices/${id}/send`,
       {
         method: "POST",
@@ -4090,7 +4115,7 @@ export interface PaymentAllocation {
   invoice_id: number;
   amount: Money;
   match_basis: PaymentMatchBasis;
-  invoice_number: string;
+  invoice_number: string | null;
   invoice_date: string | null;
   due_date: string | null;
   invoice_total: Money;
@@ -4122,7 +4147,7 @@ export interface Payment {
 }
 
 export interface PaymentListItem extends Omit<Payment, "allocations"> {
-  allocations: Array<{ invoice_id: number; invoice_number: string; amount: Money }>;
+  allocations: Array<{ invoice_id: number; invoice_number: string | null; amount: Money }>;
 }
 
 export interface PaymentsResponse {
@@ -4148,7 +4173,7 @@ export interface PaymentsListParams {
 
 export interface OpenInvoice {
   id: number;
-  invoice_number: string;
+  invoice_number: string | null;
   customer_name: string;
   invoice_date: string | null;
   due_date: string | null;

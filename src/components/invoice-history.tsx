@@ -10,7 +10,9 @@ const EVENT_LABELS: Record<InvoiceEventType, string> = {
   created: "Created",
   converted_from_quote: "Created from quote",
   edited: "Edited",
-  sent: "Sent",
+  sent: "Issued",
+  email_sent: "Email sent",
+  email_failed: "Email failed",
   voided: "Voided",
   draft_deleted: "Draft deleted",
   deleted: "Deleted",
@@ -62,12 +64,26 @@ function describe(event: InvoiceEvent): string | null {
       return fields.length > 0 ? `Changed: ${fields.join(", ")}` : null;
     }
     case "sent": {
+      if (d.via === "issue") {
+        const num = event.invoice_number ? ` as ${event.invoice_number}` : "";
+        return d.assigned_number ? `Issued${num}` : "Issued";
+      }
       if (d.via === "email" || d.via === "quote_email") {
         const to = typeof d.to === "string" ? ` to ${d.to}` : "";
         const resent = d.resend ? "Emailed again" : "Emailed";
         return `${resent}${to}${d.via === "quote_email" ? " from the quote" : ""}`;
       }
-      return "Marked as sent";
+      return "Marked as issued";
+    }
+    case "email_sent": {
+      const to = typeof d.to === "string" ? ` to ${d.to}` : "";
+      const verb = d.resend ? "Resent" : "Sent";
+      return `${verb}${to}`;
+    }
+    case "email_failed": {
+      const to = typeof d.to === "string" ? ` to ${d.to}` : "";
+      const reason = typeof d.reason === "string" ? `: ${d.reason}` : "";
+      return `Failed sending${to}${reason}`;
     }
     case "voided":
       return typeof d.reason === "string" ? `Reason: ${d.reason}` : null;

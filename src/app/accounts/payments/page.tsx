@@ -219,7 +219,7 @@ export default function PaymentsReceivedPage() {
                     <TableCell className="whitespace-nowrap tabular-nums">{p.payment_date}</TableCell>
                     <TableCell>{p.customer_name}</TableCell>
                     <TableCell className="font-mono text-xs whitespace-nowrap">
-                      {p.allocations.map((a) => a.invoice_number).join(", ")}
+                      {p.allocations.map((a) => a.invoice_number || "Draft").join(", ")}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       {paymentMethodLabel(p.method)}

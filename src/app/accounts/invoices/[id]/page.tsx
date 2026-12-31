@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { usePageTitle } from "@/contexts/page-title-context";
 import { usePermission } from "@/hooks/use-permission";
 import {
@@ -11,11 +11,12 @@ import {
   type Invoice,
   type InvoiceSettings,
 } from "@/lib/api";
-import { getInvoiceActionState } from "@/lib/invoice-actions";
+import { getInvoiceActionState, invoiceDisplayNumber } from "@/lib/invoice-actions";
 import { mutateResource } from "@/lib/swr";
 import { InvoicePreview } from "@/components/invoice-preview";
 import { InvoiceHistory } from "@/components/invoice-history";
 import { InvoicePayments } from "@/components/invoice-payments";
+import { InvoiceEmailBadge } from "@/components/invoice-email-badge";
 import {
   InvoiceDeleteDialog,
   InvoiceVoidDialog,
@@ -61,6 +62,7 @@ function formatVoidedAt(value: string | null | undefined): string {
 export default function InvoiceDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { setTitle } = usePageTitle();
   const can = usePermission();
   const [invoice, setInvoice] = useState<Invoice | null>(null);
@@ -102,12 +104,20 @@ export default function InvoiceDetailPage() {
 
   useEffect(() => {
     if (invoice) {
-      setTitle(`Invoice ${invoice.invoice_number}`);
+      const label = invoiceDisplayNumber(invoice);
+      setTitle(label === "Draft" ? "Draft Invoice" : `Invoice ${label}`);
     } else {
       setTitle(null);
     }
     return () => setTitle(null);
   }, [invoice, setTitle]);
+
+  const justIssued = searchParams.get("issued") === "1";
+  useEffect(() => {
+    if (justIssued && invoice && invoice.invoice_number) {
+      setActionMessage(`Invoice ${invoice.invoice_number} issued`);
+    }
+  }, [justIssued, invoice]);
 
   const handleSend = async () => {
     if (!invoice || sending) return;
@@ -122,7 +132,15 @@ export default function InvoiceDetailPage() {
       setActionMessage(`Invoice emailed to ${result.sent_to}`);
       void mutateResource("/api/invoices");
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Failed to send invoice");
+      const refreshed = await invoicesApi.getById(invoice.id).catch(() => null);
+      if (refreshed) setInvoice(refreshed);
+      setRefreshTick((t) => t + 1);
+      setActionError(
+        e instanceof Error
+          ? e.message
+          : "Invoice issued, but the email could not be sent",
+      );
+      void mutateResource("/api/invoices");
     } finally {
       setSending(false);
     }
@@ -182,7 +200,8 @@ export default function InvoiceDetailPage() {
 
   const handleWhatsAppShare = () => {
     if (!invoice || typeof window === "undefined") return;
-    const text = `Invoice ${invoice.invoice_number || ""} for ${
+    const label = invoiceDisplayNumber(invoice);
+    const text = `Invoice ${label} for ${
       invoice.customer_name || "Customer"
     } - ${formatShareTotal(invoice)}\nView document: ${window.location.origin}/accounts/invoices/${invoice.id}`;
     window.open(
@@ -195,10 +214,9 @@ export default function InvoiceDetailPage() {
   const handleEmailShare = () => {
     if (!invoice || typeof window === "undefined") return;
     const orgName = settings?.company_name || "Wraptron";
-    const subject = `Invoice ${invoice.invoice_number || ""} from ${orgName}`;
-    const body = `Dear ${invoice.customer_name || "Customer"},\n\nPlease review invoice ${
-      invoice.invoice_number || ""
-    }.\nTotal Amount: ${formatShareTotal(invoice)}\n\nView document:\n${
+    const label = invoiceDisplayNumber(invoice);
+    const subject = `Invoice ${label} from ${orgName}`;
+    const body = `Dear ${invoice.customer_name || "Customer"},\n\nPlease review invoice ${label}.\nTotal Amount: ${formatShareTotal(invoice)}\n\nView document:\n${
       window.location.origin
     }/accounts/invoices/${invoice.id}\n\nRegards,\n${orgName}`;
     window.location.href = `mailto:?subject=${encodeURIComponent(
@@ -208,10 +226,11 @@ export default function InvoiceDetailPage() {
 
   const handleNativeShare = async () => {
     if (!invoice || !canNativeShare) return;
+    const label = invoiceDisplayNumber(invoice);
     try {
       await navigator.share({
-        title: `Invoice ${invoice.invoice_number || ""}`,
-        text: `Invoice ${invoice.invoice_number || ""} for ${
+        title: `Invoice ${label}`,
+        text: `Invoice ${label} for ${
           invoice.customer_name || "Customer"
         } - ${formatShareTotal(invoice)}`,
         url: `${window.location.origin}/accounts/invoices/${invoice.id}`,
@@ -274,8 +293,16 @@ export default function InvoiceDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
-                {invoice.invoice_number}
-                {lockState === "draft" && <Badge variant="outline">Draft</Badge>}
+                {invoiceDisplayNumber(invoice)}
+                {lockState === "draft" && invoice.invoice_number && (
+                  <Badge variant="outline">Draft</Badge>
+                )}
+                {lockState === "sent" && (
+                  <>
+                    <Badge variant="secondary">Issued</Badge>
+                    <InvoiceEmailBadge invoice={invoice} />
+                  </>
+                )}
                 {lockState === "void" && (
                   <span className="rounded border border-destructive/40 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-destructive">
                     Void
@@ -317,7 +344,7 @@ export default function InvoiceDetailPage() {
                   <Mail className="mr-2 h-4 w-4 text-blue-600" />
                   {sending
                     ? "Sending…"
-                    : lockState === "sent"
+                    : invoice.last_email_status
                       ? "Resend email"
                       : "Send email"}
                 </Button>
@@ -348,10 +375,14 @@ export default function InvoiceDetailPage() {
                 </Button>
               )}
               <DropdownMenu>
-                <div className="inline-flex rounded-md shadow-xs">
+                <div
+                  className="inline-flex rounded-md shadow-xs"
+                  title={!actions.canPrintPdfShare ? "Available after the invoice is issued" : undefined}
+                >
                   <Button
                     type="button"
                     size="sm"
+                    disabled={!actions.canPrintPdfShare}
                     onClick={() => window.print()}
                     className="rounded-r-none border-r border-primary-foreground/20"
                   >
@@ -362,41 +393,61 @@ export default function InvoiceDetailPage() {
                     <Button
                       type="button"
                       size="sm"
+                      disabled={!actions.canPrintPdfShare}
                       className="rounded-l-none px-2"
                       aria-label="Print, PDF and share options"
-                      title="Print, PDF and share options"
+                      title={
+                        !actions.canPrintPdfShare
+                          ? "Available after the invoice is issued"
+                          : "Print, PDF and share options"
+                      }
                     >
                       <ChevronDown className="h-4 w-4" />
                     </Button>
                   </DropdownMenuTrigger>
                 </div>
                 <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuItem onClick={() => window.print()}>
+                  <DropdownMenuItem
+                    onClick={() => window.print()}
+                    disabled={!actions.canPrintPdfShare}
+                  >
                     <Printer className="mr-2 h-4 w-4" />
                     Print Document
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleViewPdf} disabled={viewingPdf}>
+                  <DropdownMenuItem
+                    onClick={handleViewPdf}
+                    disabled={!actions.canPrintPdfShare || viewingPdf}
+                  >
                     <FileText className="mr-2 h-4 w-4" />
                     {viewingPdf ? "Opening PDF..." : "View PDF"}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={handleDownloadPdf}
-                    disabled={downloadingPdf}
+                    disabled={!actions.canPrintPdfShare || downloadingPdf}
                   >
                     <FileDown className="mr-2 h-4 w-4" />
                     {downloadingPdf ? "Generating PDF..." : "Download PDF"}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={handleWhatsAppShare}>
+                  <DropdownMenuItem
+                    onClick={handleWhatsAppShare}
+                    disabled={!actions.canPrintPdfShare}
+                  >
                     <MessageCircle className="mr-2 h-4 w-4 text-emerald-600" />
                     Share via WhatsApp
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleEmailShare}>
+                  <DropdownMenuItem
+                    onClick={handleEmailShare}
+                    disabled={!actions.canPrintPdfShare}
+                  >
                     <Mail className="mr-2 h-4 w-4 text-blue-600" />
                     Share via Email
                   </DropdownMenuItem>
                   {canNativeShare && (
-                    <DropdownMenuItem onClick={handleNativeShare}>
+                    <DropdownMenuItem
+                      onClick={handleNativeShare}
+                      disabled={!actions.canPrintPdfShare}
+                    >
                       <Share2 className="mr-2 h-4 w-4 text-purple-600" />
                       Share to Apps...
                     </DropdownMenuItem>
@@ -436,7 +487,7 @@ export default function InvoiceDetailPage() {
         )}
         {lockState === "sent" && (
           <p className="mb-4 text-sm text-muted-foreground print:hidden">
-            This invoice has been sent and can no longer be edited or deleted.
+            This invoice has been issued and can no longer be edited or deleted.
             {hasLivePayments
               ? " It has recorded payments; void those payments before voiding the invoice."
               : can("invoices.void") ? " Void it to cancel it." : " An owner can void it."}
@@ -479,7 +530,7 @@ export default function InvoiceDetailPage() {
           onVoided={(updated) => {
             setInvoice(updated);
             setActionError(null);
-            setActionMessage(`Voided ${updated.invoice_number}`);
+            setActionMessage(`Voided ${invoiceDisplayNumber(updated)}`);
             setRefreshTick((t) => t + 1);
             void mutateResource("/api/invoices");
           }}

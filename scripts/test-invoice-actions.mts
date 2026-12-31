@@ -4,6 +4,7 @@ import {
   canRecordInvoicePayment,
   canViewInvoicePayments,
   getInvoiceActionState,
+  invoiceDisplayNumber,
   isValidVoidReason,
 } from "../src/lib/invoice-actions.ts";
 
@@ -34,10 +35,11 @@ const READ_ONLY_PERMS = {
   canCreatePayments: false,
 };
 
-test("converted draft invoice allows edit, send, delete; hides void and payment links", () => {
+test("converted draft invoice allows edit, issue, delete; blocks email, pdf, void, and payment links", () => {
   const convertedDraft = {
     id: 42,
     quote_id: 7,
+    invoice_number: null,
     status: "draft",
     imported_from_zoho: false,
     balance_due: null,
@@ -46,40 +48,51 @@ test("converted draft invoice allows edit, send, delete; hides void and payment 
   assert.equal(owner.lockState, "draft");
   assert.equal(owner.canView, true);
   assert.equal(owner.canEdit, true);
-  assert.equal(owner.canSend, true);
-  assert.equal(owner.sendLabel, "Send invoice email");
+  assert.equal(owner.canIssue, true);
+  assert.equal(owner.canSend, false);
+  assert.equal(owner.canPrintPdfShare, false);
   assert.equal(owner.canDelete, true);
   assert.equal(owner.canVoid, false);
   assert.equal(owner.canViewPayments, false);
   assert.equal(owner.canRecordPayment, false);
+  assert.equal(invoiceDisplayNumber(convertedDraft), "Draft");
+  assert.equal(invoiceDisplayNumber({ invoice_number: "INV-000268" }), "INV-000268");
 
   const reader = getInvoiceActionState(convertedDraft, READ_ONLY_PERMS);
   assert.equal(reader.canView, true);
   assert.equal(reader.canEdit, false);
+  assert.equal(reader.canIssue, false);
   assert.equal(reader.canSend, false);
+  assert.equal(reader.canPrintPdfShare, false);
   assert.equal(reader.canDelete, false);
   assert.equal(reader.canVoid, false);
 });
 
-test("sent Wraptron invoice blocks edit and delete, keeps resend, and shows void only for invoices.void", () => {
+test("sent Wraptron invoice blocks edit and delete, keeps email/resend, pdf, and shows void only for invoices.void", () => {
   const sentInvoice = {
     status: "sent",
     imported_from_zoho: false,
     balance_due: null,
     has_live_payments: false,
+    last_email_status: null,
   };
   const owner = getInvoiceActionState(sentInvoice, ALL_PERMS);
   assert.equal(owner.lockState, "sent");
   assert.equal(owner.canEdit, false);
   assert.equal(owner.canDelete, false);
+  assert.equal(owner.canIssue, false);
+  assert.equal(owner.canPrintPdfShare, true);
   assert.match(owner.editDisabledReason ?? "", /cannot be edited/i);
   assert.match(owner.deleteDisabledReason ?? "", /cannot be deleted/i);
   assert.equal(owner.canSend, true);
-  assert.equal(owner.sendLabel, "Resend invoice email");
+  assert.equal(owner.sendLabel, "Send invoice email");
   assert.equal(owner.canVoid, true);
   assert.equal(owner.voidDisabled, false);
   assert.equal(owner.canViewPayments, true);
   assert.equal(owner.canRecordPayment, true);
+
+  const emailed = getInvoiceActionState({ ...sentInvoice, last_email_status: "sent" }, ALL_PERMS);
+  assert.equal(emailed.sendLabel, "Resend invoice email");
 
   const staff = getInvoiceActionState(sentInvoice, STAFF_PERMS);
   assert.equal(staff.canEdit, false);
