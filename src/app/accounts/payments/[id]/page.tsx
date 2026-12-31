@@ -245,7 +245,7 @@ export default function PaymentDetailPage() {
                 <TableRow key={a.id}>
                   <TableCell>
                     <Link href={`/accounts/invoices/${a.invoice_id}`} className="font-mono font-medium hover:underline">
-                      {a.invoice_number}
+                      {a.invoice_number || "Draft"}
                     </Link>
                   </TableCell>
                   <TableCell>{MATCH_BASIS_LABELS[a.match_basis] ?? a.match_basis}</TableCell>

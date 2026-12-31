@@ -143,10 +143,12 @@ export function InvoicePreview({
     invoice.balance_due != null ? Number(invoice.balance_due) : total;
   const roundOff = invoice.round_off != null ? Number(invoice.round_off) : 0;
 
-  const rawNumber = invoice.invoice_number || "000000";
-  const formattedDocumentNumber = rawNumber.startsWith("#")
-    ? rawNumber
-    : `# ${rawNumber}`;
+  const rawNumber = invoice.invoice_number?.trim() || "";
+  const formattedDocumentNumber = !rawNumber
+    ? "Draft"
+    : rawNumber.startsWith("#")
+      ? rawNumber
+      : `# ${rawNumber}`;
 
   const placeOfSupply = invoice.place_of_supply || "Tamil Nadu (33)";
   const isVoid = String(invoice.status ?? "").toLowerCase() === "void";

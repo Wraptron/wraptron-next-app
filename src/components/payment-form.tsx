@@ -209,7 +209,7 @@ export function PaymentForm({
     for (const a of allocations) {
       const invoice = invoices.find((i) => i.id === a.invoice_id);
       if (invoice?.needs_confirmation && !a.confirm) {
-        errors.allocations = `Confirm that ${invoice.invoice_number} belongs to this customer`;
+        errors.allocations = `Confirm that ${invoice.invoice_number || "Draft"} belongs to this customer`;
       }
     }
     setFieldErrors(errors);
@@ -466,7 +466,7 @@ export function PaymentForm({
                     <TableRow key={invoice.id} className={invoice.eligible ? "" : "text-muted-foreground"}>
                       <TableCell>
                         <Link href={`/accounts/invoices/${invoice.id}`} className="font-mono font-medium hover:underline">
-                          {invoice.invoice_number}
+                          {invoice.invoice_number || "Draft"}
                         </Link>
                         {invoice.overdue && <Badge variant="destructive" className="ml-2">Overdue</Badge>}
                         {invoice.status === "partially_paid" && invoice.eligible && (

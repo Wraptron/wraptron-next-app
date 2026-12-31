@@ -49,6 +49,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -320,6 +328,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   const [hsnCodes, setHsnCodes] = useState<HsnCode[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<InvoiceStatus | null>(null);
+  const [issueConfirmOpen, setIssueConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [loadedInvoice, setLoadedInvoice] = useState<Invoice | null>(null);
@@ -334,7 +343,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
   const lockState = loadedInvoice ? invoiceLockState(loadedInvoice) : "draft";
   const readOnly = isEdit && (lockState === "sent" || lockState === "void");
   const canSave = !readOnly && (isEdit ? can("invoices.update") : can("invoices.create"));
-  const canSend = canSave && can("invoices.update");
+  const canIssue = canSave && can("invoices.update") && lockState === "draft";
   /** Reused while the payload is unchanged, so a retried create cannot duplicate. */
   const createAttempt = useRef<{ payload: string; key: string } | null>(null);
   /** Picker value when the invoice loaded; an edit sends company_id only once it changes. */
@@ -356,7 +365,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       setLoading(true);
       setError(null);
       try {
-        const [companyRes, projectRes, productRes, categoryRes, hsnRes, nextNumber, settings] =
+        const [companyRes, projectRes, productRes, categoryRes, hsnRes, settings] =
           await Promise.all([
             companiesApi
               .getAll({ limit: 1000 })
@@ -365,9 +374,6 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
             productsApi.getAll({ limit: 1000 }),
             productCategoriesApi.getAll(),
             hsnCodesApi.getAll().catch(() => ({ data: [] as HsnCode[] })),
-            isEdit
-              ? Promise.resolve(null)
-              : invoicesApi.getNextNumber().catch(() => null),
             invoiceSettingsApi.get().catch(() => undefined),
           ]);
         if (cancelled) return;
@@ -396,11 +402,7 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
           initialCompanyId.current = next.company_id;
           setDraft(next);
         } else {
-          const next = blankDraft();
-          if (nextNumber?.invoice_number) {
-            next.invoice_number = nextNumber.invoice_number;
-          }
-          setDraft(next);
+          setDraft(blankDraft());
         }
       } catch (e) {
         if (!cancelled) {
@@ -702,18 +704,25 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
       }
 
       if (status === "sent") {
+        let issued: { id: number; invoice_number: string | null; status: string };
         try {
-          await invoicesApi.send(saved.id);
-        } catch (sendError) {
+          issued = await invoicesApi.issue(saved.id);
+        } catch (issueError) {
           void mutateResource("/api/invoices");
           setError(
-            sendError instanceof Error
-              ? sendError.message
-              : "Invoice saved, but the email could not be sent",
+            issueError instanceof Error
+              ? issueError.message
+              : "Invoice saved as draft, but could not be issued",
           );
           if (!isEdit) router.replace(`/invoices/${saved.id}/edit`);
           return;
         }
+        void mutateResource("/api/invoices");
+        const numParam = issued.invoice_number
+          ? `&number=${encodeURIComponent(issued.invoice_number)}`
+          : "";
+        router.push(`/accounts/invoices/${saved.id}?issued=1${numParam}`);
+        return;
       } else if (isEdit && invoiceId) {
         await invoicesApi.updateStatus(saved.id, "draft").catch(() => null);
       }
@@ -829,13 +838,19 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                   </Select>
                 </FieldRow>
 
-                <FieldRow label="Invoice #" required>
-                  <Input
-                    type="text"
-                    value={draft.invoice_number}
-                    readOnly
-                    className="bg-muted"
-                  />
+                <FieldRow label="Invoice #">
+                  {draft.invoice_number ? (
+                    <Input
+                      type="text"
+                      value={draft.invoice_number}
+                      readOnly
+                      className="bg-muted"
+                    />
+                  ) : (
+                    <div className="flex h-9 items-center rounded-md border bg-muted px-3 text-sm text-muted-foreground">
+                      Number assigned when issued
+                    </div>
+                  )}
                 </FieldRow>
 
                 <FieldRow label="Invoice Date" required>
@@ -1299,14 +1314,14 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
                       {isEdit ? "edit invoices" : "create invoices"}.
                     </span>
                   )}
-                  {canSend && (
+                  {canIssue && (
                     <Button
                       type="button"
                       disabled={saving !== null || taxPending}
                       title={taxPending && tax.status === "pending" ? tax.message : undefined}
-                      onClick={() => onSave("sent")}
+                      onClick={() => setIssueConfirmOpen(true)}
                     >
-                      {saving === "sent" ? "Sending..." : "Save and Send"}
+                      {saving === "sent" ? "Issuing..." : "Save"}
                     </Button>
                   )}
                   <Button
@@ -1323,6 +1338,37 @@ export function InvoiceBuilder({ invoiceId }: { invoiceId?: number }) {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={issueConfirmOpen} onOpenChange={(open) => saving === null && setIssueConfirmOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Issue this invoice?</DialogTitle>
+            <DialogDescription>
+              Issue this invoice? It gets its number and can no longer be edited, only voided.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving !== null}
+              onClick={() => setIssueConfirmOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={saving !== null}
+              onClick={() => {
+                setIssueConfirmOpen(false);
+                void onSave("sent");
+              }}
+            >
+              Issue invoice
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageShell>
   );
 }

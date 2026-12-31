@@ -234,7 +234,9 @@ export default function QuotePreviewPage() {
             <Button variant="ghost" asChild>
               <Link href={`/accounts/invoices/${quote.invoice_id}`}>
                 <Receipt className="h-4 w-4" />
-                Draft invoice {quote.invoice_number}
+                {quote.invoice_number
+                  ? `Draft invoice ${quote.invoice_number}`
+                  : "Draft invoice"}
               </Link>
             </Button>
           ) : null}
